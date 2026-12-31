@@ -1,0 +1,14 @@
+{
+  "name": "sophie-desktop-companion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sophie Neuenmuller 2.5D & Chibi Desktop Companion Host (Stage 1C First Playable)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5"
+  }
+}

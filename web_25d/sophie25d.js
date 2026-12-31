@@ -382,14 +382,23 @@
       this.smoothedMouthOpen = 0;
       this.mouthForm = 0.2;
 
-      // Timing & FPS
+      // Timing, Adaptive Dual-Frequency Pacing (120Hz active / 30Hz quiet idle) & FPS
       this.time = 0;
       this.physAccum = 0;
       this.lastRafTs = 0;
+      this.lastRenderTs = 0;
       this.deterministicMode = false;
       this.fpsFrames = 0;
       this.fpsAccum = 0;
       this.currentFps = 60;
+      this.isDesktopHost =
+        Boolean(window.sophieDesktop && window.sophieDesktop.isDesktopHost) ||
+        new URLSearchParams(window.location.search).get("desktop") === "1";
+      this.fpsMode = "adaptive"; // "adaptive" | "high" | "low"
+      this.hibernated = false;
+      this.isHoveredOrDragging = false;
+      this.activeBoostTimer = 3.0;
+      this.onDesktopTeleportJump = null;
 
       // Audio lip-sync state
       this.audioCtx = null;
@@ -707,8 +716,32 @@
       }
 
       const panelEl = document.getElementById("controlPanel");
-      const isNarrow = window.innerWidth <= 780;
       const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
+
+      if (this.isDesktopHost) {
+        const drawerW = panelOpen ? 396 * dpr : 0;
+        const stageW = Math.max(240, w - drawerW);
+        if (this.closeupMode) {
+          const fitScale = (h * 0.88) / 960.0;
+          this.baseViewScale = fitScale;
+          this.viewScale = fitScale * this.dynamicZoomMul;
+          this.viewOffset = [
+            stageW * 0.5 + this.panUserOffset[0] * dpr,
+            h * 0.52 + (this.worldH * 0.5 - 535.0) * this.viewScale + this.panUserOffset[1] * dpr,
+          ];
+        } else {
+          const fitScale = (h * 0.825) / 2240.0;
+          this.baseViewScale = fitScale;
+          this.viewScale = fitScale * this.dynamicZoomMul;
+          this.viewOffset = [
+            stageW * 0.5 + this.panUserOffset[0] * dpr,
+            h * 0.468 + this.panUserOffset[1] * dpr,
+          ];
+        }
+        return;
+      }
+
+      const isNarrow = window.innerWidth <= 780;
       const availH = isNarrow && panelOpen ? h * 0.54 : h;
       const panelW = window.innerWidth > 900 && panelOpen ? 392 * dpr : 0;
       const stageW = Math.max(300, w - panelW);
@@ -758,9 +791,14 @@
     // =========================================================================
     // Unified AvatarAdapter Public API + 5 Postures, 12 Expressions & Pupil Zoom
     // =========================================================================
+    wakeFramePacing(seconds = 2.4) {
+      this.activeBoostTimer = Math.max(this.activeBoostTimer, seconds);
+    }
+
     setExpression(name) {
       if (!Object.prototype.hasOwnProperty.call(EXPRESSION_PRESETS, name)) return false;
       this.currentExpression = name;
+      this.wakeFramePacing(2.0);
       if (this.onExpressionChange) {
         this.onExpressionChange(name, this.getEffectivePupilScale());
       }
@@ -782,6 +820,7 @@
 
     setActionMode(mode) {
       if (!ACTION_MODES.includes(mode)) return false;
+      this.wakeFramePacing(2.4);
       if (this.actionMode !== mode) {
         this.actionMode = mode;
         this.coatSpring.impulse(mode === "staff" || mode === "flask" ? 42 : -28, -22);
@@ -829,6 +868,7 @@
 
     triggerBlinkTeleport(targetSlot = null) {
       if (this.teleportState) return false;
+      this.wakeFramePacing(2.8);
       let nextSlot = targetSlot;
       if (nextSlot === null || nextSlot === undefined || nextSlot === this.roamSlot) {
         const choices = [-1, 0, 1].filter((s) => s !== this.roamSlot);
@@ -860,6 +900,7 @@
     }
 
     playMotion(name) {
+      this.wakeFramePacing(2.6);
       const durations = {
         greet: 1.78,
         nod: 0.95,
@@ -1447,13 +1488,27 @@
             ts.jumped = true;
             const [oldX, midY] = this.worldToScreen(864, 1080);
             const [, feetY] = this.worldToScreen(864, 2195);
-            this.roamSlot = ts.toSlot;
-            this.roamNormX = ts.toSlot;
-            this.resize();
-            const [newX] = this.worldToScreen(864, 1080);
-            this._spawnTeleportBurst(oldX, newX, midY, feetY);
+            let jumpDir = ts.fromSlot - ts.toSlot;
+            if (this.isDesktopHost && window.sophieDesktop) {
+              this.roamSlot = ts.toSlot;
+              this.roamNormX = 0;
+              this.resize();
+              const [newX] = this.worldToScreen(864, 1080);
+              this._spawnTeleportBurst(newX, newX, midY, feetY);
+              window.sophieDesktop.teleportAcrossDesktop(null).then((res) => {
+                if (res && res.ok && this.onDesktopTeleportJump) {
+                  this.onDesktopTeleportJump(res);
+                }
+              });
+              jumpDir = Math.random() > 0.5 ? 1.2 : -1.2;
+            } else {
+              this.roamSlot = ts.toSlot;
+              this.roamNormX = ts.toSlot;
+              this.resize();
+              const [newX] = this.worldToScreen(864, 1080);
+              this._spawnTeleportBurst(oldX, newX, midY, feetY);
+            }
 
-            const jumpDir = ts.fromSlot - ts.toSlot;
             this.bodyBounceSpring.y = -26;
             this.bodyBounceSpring.impulse(0, 215);
             this.hipSpring.impulse(jumpDir * 85, 0);
@@ -2579,8 +2634,35 @@
     start() {
       const tick = (ts) => {
         if (!this.deterministicMode) {
-          const dt = this.lastRafTs ? (ts - this.lastRafTs) / 1000 : 1 / 60;
-          this.lastRafTs = ts;
+          if (this.hibernated) {
+            this.lastRenderTs = ts;
+            requestAnimationFrame(tick);
+            return;
+          }
+
+          const isHighFreqNeeded =
+            !this.isDesktopHost ||
+            this.fpsMode === "high" ||
+            (this.fpsMode === "adaptive" &&
+              (this.isHoveredOrDragging ||
+                this.activeBoostTimer > 0 ||
+                Boolean(this.activeMotion) ||
+                Boolean(this.teleportState) ||
+                this.isDemoSpeaking ||
+                this.smoothedMouthOpen > 0.015 ||
+                this.fxRings.length > 0 ||
+                this.fxParticles.length > 0));
+
+          if (!isHighFreqNeeded && this.lastRenderTs && ts - this.lastRenderTs < 31.5) {
+            requestAnimationFrame(tick);
+            return;
+          }
+
+          const dt = this.lastRenderTs ? (ts - this.lastRenderTs) / 1000 : 1 / 60;
+          this.lastRenderTs = ts;
+          if (this.activeBoostTimer > 0) {
+            this.activeBoostTimer = Math.max(0, this.activeBoostTimer - Math.min(dt, 0.05));
+          }
 
           this.fpsFrames++;
           this.fpsAccum += dt;
@@ -2754,6 +2836,15 @@
     const controlPanel = document.getElementById("controlPanel");
     const panelToggle = document.getElementById("panelToggle");
 
+    const isDesktopHost =
+      Boolean(window.sophieDesktop && window.sophieDesktop.isDesktopHost) ||
+      new URLSearchParams(window.location.search).get("desktop") === "1";
+    if (isDesktopHost) {
+      document.documentElement.classList.add("is-desktop-host");
+      document.body.classList.add("is-desktop-host");
+      if (controlPanel) controlPanel.classList.add("is-collapsed");
+    }
+
     const engine = new Sophie25DEngine(canvas, fxCanvas);
     window.__sophieFullEngine = engine;
     window.sophieAvatar = engine;
@@ -2800,10 +2891,25 @@
     const syncBubblePosition = () => {
       const dpr = canvas.width / Math.max(1, canvas.clientWidth);
       const [headScreenX, headScreenY] = engine.worldToScreen(863.0, 220.0);
+      if (engine.isDesktopHost) {
+        const panelOpen = controlPanel && !controlPanel.classList.contains("is-collapsed");
+        const stageCssW = Math.max(240, window.innerWidth - (panelOpen ? 396 : 0));
+        const cssX = clamp(headScreenX / dpr - 92, 12, Math.max(16, stageCssW - 274));
+        const cssY = clamp(headScreenY / dpr - 18, 10, Math.max(18, window.innerHeight - 135));
+        speechBubble.style.left = `${Math.round(cssX)}px`;
+        speechBubble.style.top = `${Math.round(cssY)}px`;
+        return;
+      }
       const cssX = clamp(headScreenX / dpr + 55, 18, Math.max(24, window.innerWidth - 390));
       const cssY = clamp(headScreenY / dpr + 10, 52, Math.max(60, window.innerHeight - 160));
       speechBubble.style.left = `${Math.round(cssX)}px`;
       speechBubble.style.top = `${Math.round(cssY)}px`;
+    };
+
+    engine.onDesktopTeleportJump = (res) => {
+      if (roamSlotBadge && res && res.slotLabel) {
+        roamSlotBadge.textContent = `位置：${res.slotLabel}`;
+      }
     };
 
     engine.onStateChange = (mode, slot) => {
@@ -2894,8 +3000,48 @@
       hudHitZone.textContent = hit.hit ? `悬停部位：${zoneNames[hit.zone] || hit.zone}` : "悬停部位：透明穿透区";
     });
 
+    const triggerFullBodyZoneReaction = (zone) => {
+      engine._ensureAudioCtx();
+      if (zone === "headtop") {
+        engine.setExpression("shy");
+        engine.playMotion("headpat");
+        showBubble("诶嘿嘿……突然摸头的话，头巾都要歪掉啦！");
+      } else if (zone === "face") {
+        engine.setExpression("proud");
+        engine.playMotion("tilt");
+        showBubble("哼哼～今天的炼金术士苏菲可是状态满分哦！");
+      } else if (zone === "staff") {
+        engine.setExpression("happy");
+        engine.triggerStaffFlourish();
+        showBubble("轻轻一扬——看，宝珠一点也不会变形，星屑飘出来啦！");
+      } else if (zone === "flask") {
+        engine.triggerFlaskPuff();
+        showBubble("呀啊？！摇太快冒烟了……幸好没炸锅！");
+      } else if (zone === "book") {
+        engine.setExpression("excited");
+        engine.playMotion("bounce");
+        showBubble("好耶！突然想到一个超厉害的新调合配方了！");
+      } else if (zone === "boots") {
+        engine.triggerBlinkTeleport();
+        showBubble("咻——用炼金术闪现换个桌面位置陪你！");
+      } else if (zone === "skirt" || zone === "legs") {
+        engine.setExpression("happy");
+        engine.playMotion("humming");
+        showBubble("啦啦啦～裙摆和双腿活动起来完全连成一体咯！");
+      } else if (zone === "hand") {
+        engine.playMotion("greet");
+        showBubble("嗨嗨～把手竖起来跟你招手啦！今天也要元气满满哦！");
+      } else {
+        engine.setExpression("soft");
+        engine.playMotion("curious_lean");
+        showBubble("凑近看看你……工作别太累了哦！");
+      }
+    };
+
     canvas.addEventListener("pointerdown", (e) => {
       if (!engine.fullFormActive) return;
+      // In desktop host mode, left-button drag & tap are driven by Win32 non-focus-stealing bridge
+      if (engine.isDesktopHost && window.sophieDesktop && e.button === 0) return;
       engine._ensureAudioCtx();
       if (e.button === 2 || e.button === 1) {
         isPanning = true;
@@ -2907,41 +3053,7 @@
 
       const hit = engine.hitTest(e.clientX, e.clientY);
       if (!hit.hit) return;
-
-      if (hit.zone === "headtop") {
-        engine.setExpression("shy");
-        engine.playMotion("headpat");
-        showBubble("诶嘿嘿……突然摸头的话，头巾都要歪掉啦！");
-      } else if (hit.zone === "face") {
-        engine.setExpression("proud");
-        engine.playMotion("tilt");
-        showBubble("哼哼～今天的炼金术士苏菲可是状态满分哦！");
-      } else if (hit.zone === "staff") {
-        engine.setExpression("happy");
-        engine.triggerStaffFlourish();
-        showBubble("轻轻一扬——看，宝珠一点也不会变形，星屑飘出来啦！");
-      } else if (hit.zone === "flask") {
-        engine.triggerFlaskPuff();
-        showBubble("呀啊？！摇太快冒烟了……幸好没炸锅！");
-      } else if (hit.zone === "book") {
-        engine.setExpression("excited");
-        engine.playMotion("bounce");
-        showBubble("好耶！突然想到一个超厉害的新调合配方了！");
-      } else if (hit.zone === "boots") {
-        engine.triggerBlinkTeleport();
-        showBubble("咻——用炼金术闪现换个地方陪你！");
-      } else if (hit.zone === "skirt" || hit.zone === "legs") {
-        engine.setExpression("happy");
-        engine.playMotion("humming");
-        showBubble("啦啦啦～裙摆和双腿活动起来完全连成一体咯！");
-      } else if (hit.zone === "hand") {
-        engine.playMotion("greet");
-        showBubble("嗨嗨～把手竖起来跟你招手啦！今天也要元气满满哦！");
-      } else {
-        engine.setExpression("soft");
-        engine.playMotion("curious_lean");
-        showBubble("凑近看看你……工作别太累了哦！");
-      }
+      triggerFullBodyZoneReaction(hit.zone);
     });
 
     window.addEventListener("pointerup", () => {
@@ -2955,6 +3067,10 @@
         if (!engine.fullFormActive) return;
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.07 : 0.935;
+        if (engine.isDesktopHost && window.sophieDesktop) {
+          window.sophieDesktop.scaleByWheel(factor);
+          return;
+        }
         engine.baseViewScale = clamp(engine.baseViewScale * factor, 0.18, 1.95);
         engine.viewScale = engine.baseViewScale * engine.dynamicZoomMul;
         syncBubblePosition();
@@ -3010,8 +3126,16 @@
     document.getElementById("chkAutoRoam").addEventListener("change", (e) => {
       engine.autoRoam = e.target.checked;
       engine.autoRoamTimer = 1.4;
+      const pillAutoRoam = document.getElementById("pillAutoRoam");
+      if (pillAutoRoam) {
+        pillAutoRoam.textContent = engine.autoRoam ? "✦ 巡游:开" : "巡游:关";
+        pillAutoRoam.classList.toggle("is-on", engine.autoRoam);
+      }
+      if (engine.isDesktopHost && window.sophieDesktop) {
+        window.sophieDesktop.syncRendererState({ autoRoam: engine.autoRoam });
+      }
       if (engine.autoRoam) {
-        showBubble("那我就在桌面上自己换姿势溜达陪你咯！", 2800);
+        showBubble("那我就在桌面上自己换姿势闪现溜达陪你咯！", 2800);
       }
     });
 
@@ -3187,10 +3311,17 @@
       });
     });
 
-    // Notify Stage 1B Dual-Form Chibi module after all DOM helpers (showBubble, etc.) are initialized
+    // Notify Stage 1B/1C Dual-Form Chibi & Desktop Companion module after all DOM helpers are initialized
     window.dispatchEvent(
       new CustomEvent("sophie:full-ready", {
-        detail: { engine, showBubble, syncModeChips, syncExpChips, syncBubblePosition },
+        detail: {
+          engine,
+          showBubble,
+          syncModeChips,
+          syncExpChips,
+          syncBubblePosition,
+          triggerFullBodyZoneReaction,
+        },
       })
     );
   });

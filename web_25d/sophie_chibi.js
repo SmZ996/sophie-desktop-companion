@@ -125,6 +125,9 @@
       this.posY = 560;
       this.baseHeightCss = 278;
       this.userScaleMul = 1.0;
+      this.isDesktopHost =
+        Boolean(window.sophieDesktop && window.sophieDesktop.isDesktopHost) ||
+        new URLSearchParams(window.location.search).get("desktop") === "1";
 
       this.pose = "idle";
       this.poseWeights = { idle: 1, drag: 0, side_peek: 0, perch: 0, sleep: 0 };
@@ -379,27 +382,40 @@
         this.canvas.width = pw;
         this.canvas.height = ph;
       }
+      const panelEl = document.getElementById("controlPanel");
+      const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
+      const stageCssW = this.isDesktopHost
+        ? Math.max(240, cssW - (panelOpen ? 396 : 0))
+        : cssW;
+
       if (this.pose === "side_peek") {
-        this.posX = this.sideEdge === "left" ? 0 : cssW;
-        this.posY = clamp(this.posY, 160, cssH - 90);
+        this.posX = this.sideEdge === "left" ? 0 : stageCssW;
+        this.posY = clamp(this.posY, 130, cssH - 80);
       } else if (this.pose === "perch" && this.perchTargetEl) {
         this._syncPerchToElement();
+      } else if (this.pose === "perch" && this.isDesktopHost) {
+        this.posX = Math.round(stageCssW * 0.5);
+        this.posY = Math.round(cssH * 0.68);
       } else {
-        this.posX = clamp(this.posX, 110, cssW - 110);
-        this.posY = clamp(this.posY, 210, cssH - 55);
+        this.posX = clamp(this.posX, 90, Math.max(95, stageCssW - 90));
+        this.posY = clamp(this.posY, 150, cssH - 45);
       }
     }
 
     resetDefaultPosition() {
       const panelEl = document.getElementById("controlPanel");
-      const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed") && window.innerWidth > 900;
-      const stageW = panelOpen ? window.innerWidth - 392 : window.innerWidth;
+      const panelOpen =
+        panelEl &&
+        !panelEl.classList.contains("is-collapsed") &&
+        (this.isDesktopHost || window.innerWidth > 900);
+      const stageW = panelOpen ? window.innerWidth - (this.isDesktopHost ? 396 : 392) : window.innerWidth;
       this.posX = Math.round(stageW * 0.5);
-      this.posY = Math.round(window.innerHeight * 0.74);
+      this.posY = Math.round(window.innerHeight * (this.isDesktopHost ? 0.82 : 0.74));
     }
 
     getRenderScaleCss() {
-      return (this.baseHeightCss * this.userScaleMul) / 905.0;
+      const hostScale = this.isDesktopHost ? clamp(window.innerHeight / 680.0, 0.55, 2.2) : 1.0;
+      return (this.baseHeightCss * hostScale * this.userScaleMul) / 905.0;
     }
 
     setExpression(name) {
@@ -507,8 +523,12 @@
         pivotY = 640;
         mirrorX = this.sideEdge === "right" ? -1 : 1;
         const pop = this.peekPopSpring.x;
-        const tuckCss = lerp(-56, 20, pop) * this.userScaleMul;
-        screenX = this.sideEdge === "left" ? tuckCss : window.innerWidth - tuckCss;
+        const hostScale = this.isDesktopHost ? clamp(window.innerHeight / 680.0, 0.55, 2.2) : 1.0;
+        const tuckCss = lerp(-56, 20, pop) * this.userScaleMul * hostScale;
+        const panelEl = document.getElementById("controlPanel");
+        const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
+        const rightEdgeX = this.isDesktopHost && panelOpen ? window.innerWidth - 396 : window.innerWidth;
+        screenX = this.sideEdge === "left" ? tuckCss : rightEdgeX - tuckCss;
         baseRot += mirrorX * lerp(0.22, 0.30, pop);
       }
 
@@ -880,10 +900,18 @@
   }
 
   // ===========================================================================
-  // Unified Dual-Form AvatarAdapter & Stage 1B Interactive Wiring
+  // Unified Dual-Form AvatarAdapter & Stage 1B/1C Desktop Companion Wiring
   // ===========================================================================
   window.addEventListener("sophie:full-ready", async (ev) => {
-    const { engine: fullEngine, showBubble, syncModeChips, syncExpChips, syncBubblePosition } = ev.detail;
+    const {
+      engine: fullEngine,
+      showBubble,
+      syncModeChips,
+      syncExpChips,
+      syncBubblePosition,
+      triggerFullBodyZoneReaction,
+    } = ev.detail;
+    const isDesktopHost = fullEngine.isDesktopHost;
     const chibiCanvas = document.getElementById("chibiCanvas");
     const hudModeLabel = document.getElementById("hudModeLabel");
     const hudHitZone = document.getElementById("hudHitZone");
@@ -938,7 +966,7 @@
       }
       if (chibiControlBox) chibiControlBox.hidden = !isChibi;
       if (fullPostureBox) fullPostureBox.hidden = isChibi;
-      if (sandboxWindowCard) sandboxWindowCard.hidden = !isChibi;
+      if (sandboxWindowCard) sandboxWindowCard.hidden = isDesktopHost ? true : !isChibi;
       chibiCanvas.style.pointerEvents = isChibi ? "auto" : "none";
       if (isChibi) {
         syncChibiPoseChips();
@@ -962,13 +990,29 @@
       return { headX: hx / dpr, headY: hy / dpr, footX: fx / dpr, footY: fy / dpr };
     };
 
+    const getStageWidthCss = () => {
+      const panelEl = document.getElementById("controlPanel");
+      const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
+      if (isDesktopHost) {
+        return Math.max(240, window.innerWidth - (panelOpen ? 396 : 0));
+      }
+      return window.innerWidth;
+    };
+
     const updateFloatingOverlays = () => {
       const anch = getActiveAnchorCss();
+      const stageW = getStageWidthCss();
       if (currentForm === "chibi") {
         const speechBubble = document.getElementById("speechBubble");
         if (speechBubble) {
-          const bx = clamp(anch.headX + 52, 16, Math.max(24, window.innerWidth - 360));
-          const by = clamp(anch.headY - 28, 52, Math.max(60, window.innerHeight - 150));
+          const maxBubbleW = isDesktopHost ? 276 : 360;
+          const minY = isDesktopHost ? 10 : 52;
+          const bx = isDesktopHost
+            ? clamp(anch.headX - 115, 10, Math.max(12, stageW - maxBubbleW))
+            : clamp(anch.headX + 52, 16, Math.max(24, stageW - maxBubbleW));
+          const by = isDesktopHost
+            ? clamp(anch.headY - 82, minY, Math.max(18, window.innerHeight - 130))
+            : clamp(anch.headY - 28, minY, Math.max(60, window.innerHeight - 150));
           speechBubble.style.left = `${Math.round(bx)}px`;
           speechBubble.style.top = `${Math.round(by)}px`;
         }
@@ -978,12 +1022,13 @@
 
       if (hoverPillBar) {
         let px = anch.footX;
-        let py = Math.min(window.innerHeight - 54, anch.footY - (currentForm === "full" ? 28 : -10));
+        let py = Math.min(window.innerHeight - (isDesktopHost ? 46 : 54), anch.footY - (currentForm === "full" ? (isDesktopHost ? -6 : 28) : -10));
         if (currentForm === "chibi" && chibi.pose === "side_peek") {
-          px = chibi.sideEdge === "left" ? 185 : window.innerWidth - 185;
-          py = clamp(chibi.posY + 75, 90, window.innerHeight - 58);
+          px = chibi.sideEdge === "left" ? Math.min(205, stageW * 0.46) : Math.max(stageW - 205, stageW * 0.54);
+          py = clamp(chibi.posY + 82, 90, window.innerHeight - 54);
         }
-        px = clamp(px, 190, Math.max(195, window.innerWidth - 190));
+        const halfPill = Math.min(200, Math.round(stageW * 0.46));
+        px = clamp(px, halfPill, Math.max(halfPill, stageW - halfPill));
         hoverPillBar.style.left = `${Math.round(px)}px`;
         hoverPillBar.style.top = `${Math.round(py)}px`;
       }
@@ -1001,20 +1046,51 @@
       }, 2600);
     };
 
-    const setForm = (targetForm) => {
+    const setForm = (targetForm, opts = {}) => {
       if (targetForm !== "full" && targetForm !== "chibi") return false;
       const desired = targetForm;
+      fullEngine.wakeFramePacing(2.8);
+
+      if (opts.instant) {
+        morphAnim = null;
+        currentForm = desired;
+        const isChibi = desired === "chibi";
+        fullEngine.fullFormActive = !isChibi;
+        fullEngine.morphOpacity = isChibi ? 0 : 1;
+        fullEngine.morphScale = [1, 1];
+        fullEngine.morphFlash = 0;
+        chibi.active = isChibi;
+        chibi.morphOpacity = isChibi ? 1 : 0;
+        chibi.morphScale = [1, 1];
+        chibi.morphFlash = 0;
+        if (isChibi) {
+          chibi.resetDefaultPosition();
+        }
+        syncFormUI(currentForm);
+        updateFloatingOverlays();
+        return true;
+      }
+
       if (!morphAnim && currentForm === desired) return true;
       if (morphAnim && morphAnim.to === desired) return true;
 
       fullEngine._ensureAudioCtx();
       morphCount++;
+      if (isDesktopHost && window.sophieDesktop) {
+        window.sophieDesktop.syncRendererState({ form: desired });
+      }
 
       if (desired === "chibi" && chibi.pose !== "side_peek" && chibi.pose !== "perch") {
-        const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
-        const [fx] = fullEngine.worldToScreen(864, 1350);
-        chibi.posX = clamp(Math.round(fx / dpr), 130, window.innerWidth - 130);
-        chibi.posY = clamp(Math.round(window.innerHeight * 0.76), 230, window.innerHeight - 68);
+        const stageW = getStageWidthCss();
+        if (isDesktopHost) {
+          chibi.posX = Math.round(stageW * 0.5);
+          chibi.posY = Math.round(window.innerHeight * 0.82);
+        } else {
+          const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
+          const [fx] = fullEngine.worldToScreen(864, 1350);
+          chibi.posX = clamp(Math.round(fx / dpr), 130, stageW - 130);
+          chibi.posY = clamp(Math.round(window.innerHeight * 0.76), 230, window.innerHeight - 68);
+        }
       }
 
       const anch = getActiveAnchorCss();
@@ -1175,6 +1251,7 @@
 
     chibiCanvas.addEventListener("pointerdown", (e) => {
       if (currentForm !== "chibi" || e.button !== 0) return;
+      if (isDesktopHost && window.sophieDesktop) return;
       fullEngine._ensureAudioCtx();
       const hit = chibi.hitTest(e.clientX, e.clientY);
       if (!hit.hit) return;
@@ -1245,45 +1322,17 @@
       }
     });
 
-    const finishChibiPointer = (e) => {
-      if (!pointerDownInfo || e.pointerId !== pointerDownInfo.pointerId) return;
-      const info = pointerDownInfo;
-      pointerDownInfo = null;
-
-      if (chibi.isDragging) {
-        chibi.isDragging = false;
-        const cand = chibi.snapCandidate;
-        chibi.snapCandidate = null;
-        updateSnapPillUI(null);
-
-        if (cand && cand.kind === "side_peek") {
-          chibi.sideHoverNear = true;
-          chibi.setPose("side_peek", { edge: cand.edge, y: cand.y });
-          showBubble("嘿嘿～扒在屏幕边缘陪你，鼠标移开我会缩回去偷偷看哦！", 3000);
-        } else if (cand && cand.kind === "perch") {
-          chibi.setPose("perch", { targetEl: cand.targetEl, relX: cand.relX });
-          chibi.setExpression("happy");
-          showBubble("稳稳坐到窗口顶边啦！晃着小短腿陪你干活～", 3000);
-        } else {
-          const s = chibi.getRenderScaleCss();
-          chibi.posY = clamp(e.clientY + (990 - 452) * s, 210, window.innerHeight - 48);
-          chibi.posX = clamp(e.clientX, 95, window.innerWidth - 95);
-          chibi.setPose("idle", { silent: true });
-          chibi.squashSpring.impulse(-3.6);
-          chibi.tiltSpring.impulse(clamp(-chibi.dragVelX * 0.002, -1.8, 1.8));
-          showBubble("噗叽！软乎乎安全落地～", 2200);
-        }
-        return;
-      }
-
+    const triggerChibiZoneReaction = (z) => {
+      fullEngine._ensureAudioCtx();
+      fullEngine.wakeFramePacing(2.4);
       if (chibi.pose === "sleep") {
         chibi.setPose("idle", { keepPos: true });
         chibi.setExpression("soft");
+        syncExpChips("soft");
         showBubble("唔嗯……揉揉眼睛醒来啦，刚刚抱着普拉芙妲做梦呢～", 2800);
         return;
       }
 
-      const z = info.zone;
       if (z === "headtop") {
         chibi.setExpression("happy");
         chibi.squashSpring.impulse(-2.8);
@@ -1317,6 +1366,40 @@
       syncExpChips(chibi.currentExpression);
     };
 
+    const finishChibiPointer = (e) => {
+      if (!pointerDownInfo || e.pointerId !== pointerDownInfo.pointerId) return;
+      const info = pointerDownInfo;
+      pointerDownInfo = null;
+
+      if (chibi.isDragging) {
+        chibi.isDragging = false;
+        const cand = chibi.snapCandidate;
+        chibi.snapCandidate = null;
+        updateSnapPillUI(null);
+
+        if (cand && cand.kind === "side_peek") {
+          chibi.sideHoverNear = true;
+          chibi.setPose("side_peek", { edge: cand.edge, y: cand.y });
+          showBubble("嘿嘿～扒在屏幕边缘陪你，鼠标移开我会缩回去偷偷看哦！", 3000);
+        } else if (cand && cand.kind === "perch") {
+          chibi.setPose("perch", { targetEl: cand.targetEl, relX: cand.relX });
+          chibi.setExpression("happy");
+          showBubble("稳稳坐到窗口顶边啦！晃着小短腿陪你干活～", 3000);
+        } else {
+          const s = chibi.getRenderScaleCss();
+          chibi.posY = clamp(e.clientY + (990 - 452) * s, 210, window.innerHeight - 48);
+          chibi.posX = clamp(e.clientX, 95, window.innerWidth - 95);
+          chibi.setPose("idle", { silent: true });
+          chibi.squashSpring.impulse(-3.6);
+          chibi.tiltSpring.impulse(clamp(-chibi.dragVelX * 0.002, -1.8, 1.8));
+          showBubble("噗叽！软乎乎安全落地～", 2200);
+        }
+        return;
+      }
+
+      triggerChibiZoneReaction(info.zone);
+    };
+
     chibiCanvas.addEventListener("pointerup", finishChibiPointer);
     chibiCanvas.addEventListener("pointercancel", finishChibiPointer);
     chibiCanvas.addEventListener(
@@ -1325,6 +1408,10 @@
         if (currentForm !== "chibi") return;
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.07 : 0.935;
+        if (isDesktopHost && window.sophieDesktop) {
+          window.sophieDesktop.scaleByWheel(factor);
+          return;
+        }
         chibi.userScaleMul = clamp(chibi.userScaleMul * factor, 0.55, 2.55);
         updateFloatingOverlays();
       },
@@ -1350,13 +1437,24 @@
         if (currentForm !== "chibi") setForm("chibi");
         const p = btn.dataset.cpose;
         if (p === "side_peek") {
-          chibi.sideHoverNear = true;
-          chibi.setPose("side_peek", { edge: btn.dataset.edge || "left" });
-          showBubble("扒到屏幕边边啦！把鼠标移远一点看我缩回去偷看～", 2900);
+          if (isDesktopHost && window.sophieDesktop) {
+            void window.sophieDesktop.requestQuickDock(btn.dataset.edge === "right" ? "side_right" : "side_left");
+          } else {
+            chibi.sideHoverNear = true;
+            chibi.setPose("side_peek", { edge: btn.dataset.edge || "left" });
+            showBubble("扒到屏幕边边啦！把鼠标移远一点看我缩回去偷看～", 2900);
+          }
         } else if (p === "perch") {
-          chibi.setPose("perch", { targetEl: sandboxWindowCard });
-          showBubble("坐到模拟窗口顶框上晃小短腿咯！你也可以直接用鼠标拽我过去吸附～", 3000);
+          if (isDesktopHost && window.sophieDesktop) {
+            void window.sophieDesktop.requestQuickDock("perch_top_window");
+          } else {
+            chibi.setPose("perch", { targetEl: sandboxWindowCard });
+            showBubble("坐到模拟窗口顶框上晃小短腿咯！你也可以直接用鼠标拽我过去吸附～", 3000);
+          }
         } else if (p === "sleep") {
+          if (isDesktopHost && window.sophieDesktop && chibi.pose !== "idle") {
+            void window.sophieDesktop.requestQuickDock("free");
+          }
           chibi.setPose("sleep");
           showBubble("呼……抱着普拉芙妲小睡一会儿……Zzz", 2800);
         } else if (p === "drag") {
@@ -1364,6 +1462,9 @@
           chibi.squashSpring.impulse(2.4);
           showBubble("悬空手脚扑腾预览！平时直接用鼠标左键按住拎我就可以拖着走哦～", 3000);
         } else {
+          if (isDesktopHost && window.sophieDesktop) {
+            void window.sophieDesktop.requestQuickDock("free");
+          }
           chibi.setPose("idle");
           showBubble("回到元气满满的 Q 版标准待机态啦！", 2400);
         }
@@ -1395,6 +1496,18 @@
           const next = modes[(modes.indexOf(fullEngine.actionMode) + 1) % modes.length];
           fullEngine.setActionMode(next);
           syncModeChips(next);
+        } else if (isDesktopHost && window.sophieDesktop) {
+          const dSeq = ["free", "perch_top_window", "side_left", "side_right"];
+          const curMode =
+            chibi.pose === "perch"
+              ? "perch_top_window"
+              : chibi.pose === "side_peek"
+              ? chibi.sideEdge === "left"
+                ? "side_left"
+                : "side_right"
+              : "free";
+          const nxt = dSeq[(dSeq.indexOf(curMode) + 1) % dSeq.length];
+          void window.sophieDesktop.requestQuickDock(nxt);
         } else {
           const seq = [
             { p: "idle" },
@@ -1407,6 +1520,61 @@
           if (nxt.p === "side_peek") chibi.sideHoverNear = true;
           chibi.setPose(nxt.p, nxt);
         }
+      });
+    }
+
+    const pillCycleExp = document.getElementById("pillCycleExp");
+    if (pillCycleExp) {
+      const expOrder = [
+        "normal",
+        "happy",
+        "wink",
+        "soft",
+        "shy",
+        "excited",
+        "thinking",
+        "surprised",
+        "shocked",
+        "speechless",
+        "pout",
+        "proud",
+      ];
+      pillCycleExp.addEventListener("click", () => {
+        const cur = fullEngine.currentExpression || "normal";
+        const nxt = expOrder[(expOrder.indexOf(cur) + 1) % expOrder.length];
+        fullEngine.manualPupilScale = null;
+        fullEngine.setExpression(nxt);
+        chibi.setExpression(nxt);
+        syncExpChips(nxt);
+      });
+    }
+
+    const pillAutoRoam = document.getElementById("pillAutoRoam");
+    const syncAutoRoamUI = (enabled) => {
+      fullEngine.autoRoam = Boolean(enabled);
+      const chk = document.getElementById("chkAutoRoam");
+      if (chk) chk.checked = fullEngine.autoRoam;
+      if (pillAutoRoam) {
+        pillAutoRoam.textContent = fullEngine.autoRoam ? "✦ 巡游:开" : "巡游:关";
+        pillAutoRoam.classList.toggle("is-on", fullEngine.autoRoam);
+      }
+    };
+    if (pillAutoRoam) {
+      pillAutoRoam.addEventListener("click", () => {
+        if (currentForm !== "full") {
+          setForm("full");
+        }
+        syncAutoRoamUI(!fullEngine.autoRoam);
+        fullEngine.autoRoamTimer = 1.2;
+        if (isDesktopHost && window.sophieDesktop) {
+          window.sophieDesktop.syncRendererState({ autoRoam: fullEngine.autoRoam });
+        }
+        showBubble(
+          fullEngine.autoRoam
+            ? "开启桌面自主活动啦！我会在桌面上自己换姿势、闪现溜达陪你～"
+            : "已暂停自主巡游，乖乖站在原地陪你干活！",
+          2600
+        );
       });
     }
 
@@ -1489,5 +1657,400 @@
     window.sophieAvatar = unifiedAdapter;
     syncFormUI("full");
     updateFloatingOverlays();
+
+    // =========================================================================
+    // Stage 1C Electron Desktop Host Bridge (Click-Through, Real Window Perch & Roam)
+    // =========================================================================
+    if (isDesktopHost && window.sophieDesktop) {
+      let lastNativeDomClickAt = 0;
+      window.addEventListener(
+        "click",
+        () => {
+          lastNativeDomClickAt = Date.now();
+        },
+        true
+      );
+
+      const controlPanelEl = document.getElementById("controlPanel");
+
+      const rectContains = (r, x, y, pad = 0) =>
+        x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+
+      window.__sophieDesktopHitTest = (localX, localY) => {
+        if (
+          controlPanelEl &&
+          !controlPanelEl.classList.contains("is-collapsed") &&
+          rectContains(controlPanelEl.getBoundingClientRect(), localX, localY, 4)
+        ) {
+          return {
+            ignore: false,
+            overCharacter: false,
+            overOverlayControl: true,
+            zone: null,
+            localX,
+            localY,
+          };
+        }
+
+        if (
+          hoverPillBar &&
+          hoverPillBar.classList.contains("is-visible") &&
+          rectContains(hoverPillBar.getBoundingClientRect(), localX, localY, 14)
+        ) {
+          return {
+            ignore: false,
+            overCharacter: false,
+            overOverlayControl: true,
+            zone: null,
+            localX,
+            localY,
+          };
+        }
+
+        const hit = unifiedAdapter.hitTest(localX, localY);
+        if (hit && hit.hit) {
+          return {
+            ignore: false,
+            overCharacter: true,
+            overOverlayControl: false,
+            zone: hit.zone || null,
+            localX,
+            localY,
+          };
+        }
+
+        return {
+          ignore: true,
+          overCharacter: false,
+          overOverlayControl: false,
+          zone: null,
+          localX,
+          localY,
+        };
+      };
+
+      window.sophieDesktop.onCursorUpdate((cur) => {
+        if (!cur) return;
+        const { localX, localY, insideWindow } = cur;
+
+        // Global whole-desktop cursor gaze tracking (works smoothly even when window is click-through!)
+        if (currentForm === "full") {
+          const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
+          const [fx, fy] = fullEngine.worldToScreen(863.0, 415.0);
+          const faceX = fx / dpr;
+          const faceY = fy / dpr;
+          const nx = clamp((localX - faceX) / 560.0, -1, 1);
+          const ny = clamp((localY - faceY) / 430.0, -1, 1);
+          if (Math.hypot(nx - fullEngine.targetGazeX, ny - fullEngine.targetGazeY) > 0.03) {
+            fullEngine.wakeFramePacing(0.7);
+          }
+          fullEngine.setGaze(nx, ny);
+        } else {
+          const [hx, hy] = chibi.chibiLocalToScreen(511, 340);
+          const nx = clamp((localX - hx) / 520.0, -1, 1);
+          const ny = clamp((localY - hy) / 420.0, -1, 1);
+          chibi.gazeX = nx;
+          chibi.gazeY = ny;
+
+          if (chibi.pose === "side_peek" && !chibi.isDragging) {
+            const stageW = getStageWidthCss();
+            const edgeX = chibi.sideEdge === "left" ? 0 : stageW;
+            const dist = Math.hypot(localX - edgeX, localY - chibi.posY);
+            const near = dist < 235;
+            if (near !== chibi.sideHoverNear) {
+              chibi.sideHoverNear = near;
+              fullEngine.wakeFramePacing(1.8);
+            }
+          }
+        }
+
+        if (!insideWindow) {
+          fullEngine.isHoveredOrDragging = Boolean(chibi.isDragging);
+          window.sophieDesktop.reportHoverHit({
+            ignore: true,
+            overCharacter: false,
+            overOverlayControl: false,
+            zone: null,
+            localX,
+            localY,
+          });
+          return;
+        }
+
+        const report = window.__sophieDesktopHitTest(localX, localY);
+        fullEngine.isHoveredOrDragging = !report.ignore || Boolean(chibi.isDragging);
+        if (report.overCharacter || report.overOverlayControl) {
+          fullEngine.wakeFramePacing(1.5);
+          revealHoverPill();
+        }
+        window.sophieDesktop.reportHoverHit(report);
+      });
+
+      window.sophieDesktop.onDragState((drag) => {
+        if (!drag) return;
+        fullEngine.wakeFramePacing(2.4);
+
+        if (drag.form === "full") {
+          fullEngine.isHoveredOrDragging = Boolean(drag.active);
+          if (drag.active && typeof drag.vx === "number") {
+            const swayX = clamp(-drag.vx * 0.055, -75, 75);
+            const swayY = clamp(-drag.vy * 0.035, -45, 45);
+            fullEngine.coatSpring.impulse(swayX * 0.28, swayY * 0.22);
+            fullEngine.skirtSpring.impulse(swayX * 0.22, 0);
+            fullEngine.backHairSpring.impulse(swayX * 0.26, swayY * 0.18);
+          }
+          return;
+        }
+
+        if (drag.form === "chibi") {
+          if (drag.active) {
+            chibi.isDragging = true;
+            fullEngine.isHoveredOrDragging = true;
+            if (drag.firstStart) {
+              if (chibi.pose === "side_peek" || chibi.pose === "perch") {
+                chibi.squashSpring.impulse(2.6);
+              }
+              chibi.perchTargetEl = null;
+              chibi.setPose("drag");
+              showBubble("呀啊～被拎起来啦！拖到屏幕边缘或任意窗口顶框上松手试试看～", 2600);
+            }
+            if (typeof drag.posX === "number") chibi.posX = drag.posX;
+            if (typeof drag.posY === "number") chibi.posY = drag.posY;
+            if (typeof drag.vx === "number") {
+              chibi.dragVelX = lerp(chibi.dragVelX, drag.vx, 0.38);
+              chibi.dragVelY = lerp(chibi.dragVelY, drag.vy, 0.38);
+            }
+            if (drag.snapLabel) {
+              const stageW = getStageWidthCss();
+              const hostScale = clamp(window.innerHeight / 680.0, 0.55, 2.2);
+              updateSnapPillUI({
+                label: drag.snapLabel,
+                pillX: clamp(chibi.posX, 130, Math.max(135, stageW - 130)),
+                pillY: Math.max(26, chibi.posY - 148 * hostScale),
+              });
+            } else {
+              updateSnapPillUI(null);
+            }
+          } else {
+            chibi.isDragging = false;
+            fullEngine.isHoveredOrDragging = false;
+            updateSnapPillUI(null);
+            if (drag.landedFree) {
+              if (typeof drag.posX === "number") chibi.posX = drag.posX;
+              if (typeof drag.posY === "number") chibi.posY = drag.posY;
+              chibi.perchTargetEl = null;
+              chibi.pose = "idle";
+              syncChibiPoseChips();
+              chibi.squashSpring.impulse(-3.6);
+              chibi.tiltSpring.impulse(clamp(-chibi.dragVelX * 0.002, -1.8, 1.8));
+              showBubble("噗叽！软乎乎落在桌面上啦～", 2200);
+            }
+          }
+        }
+      });
+
+      window.sophieDesktop.onHostCommand((msg) => {
+        if (!msg || !msg.cmd) return;
+        fullEngine.wakeFramePacing(2.6);
+
+        if (msg.cmd === "character_tap") {
+          revealHoverPill();
+          if (currentForm === "full") {
+            const hit = fullEngine.hitTest(msg.localX, msg.localY);
+            triggerFullBodyZoneReaction((hit && hit.zone) || msg.zone || "body");
+          } else {
+            const hit = chibi.hitTest(msg.localX, msg.localY);
+            triggerChibiZoneReaction((hit && hit.zone) || msg.zone || "belly");
+          }
+        } else if (msg.cmd === "overlay_click_fallback") {
+          // Only trigger fallback if native Chromium focusless DOM click didn't fire within 180ms
+          setTimeout(() => {
+            if (Date.now() - lastNativeDomClickAt > 180) {
+              const el = document.elementFromPoint(msg.localX, msg.localY);
+              const clickable = el && el.closest("button, input, label");
+              if (clickable) clickable.click();
+            }
+          }, 35);
+        } else if (msg.cmd === "apply_chibi_dock") {
+          if (currentForm !== "chibi") {
+            setForm("chibi", { instant: Boolean(msg.instant) });
+          }
+          chibi.isDragging = false;
+          chibi.perchTargetEl = null;
+          updateSnapPillUI(null);
+          if (typeof msg.posX === "number") chibi.posX = msg.posX;
+          if (typeof msg.posY === "number") chibi.posY = msg.posY;
+
+          if (msg.dockMode === "side_peek") {
+            chibi.sideEdge = msg.edge === "left" ? "left" : "right";
+            chibi.sideHoverNear = true;
+            chibi.pose = "side_peek";
+            chibi.squashSpring.impulse(-2.4);
+            syncChibiPoseChips();
+            if (!msg.silent) {
+              showBubble("嘿嘿～扒在屏幕边边陪你，鼠标移开我会缩回去偷看哦！", 3000);
+            }
+          } else if (msg.dockMode === "perch") {
+            chibi.pose = "perch";
+            chibi.setExpression("happy");
+            syncExpChips("happy");
+            chibi.squashSpring.impulse(-2.6);
+            chibi.headShearSpring.impulse(42);
+            syncChibiPoseChips();
+            if (!msg.silent) {
+              showBubble(`稳稳坐到「${msg.title || "桌面窗口"}」顶边啦！晃着小短腿陪你干活～`, 3200);
+            }
+          } else {
+            if (chibi.pose !== "sleep") chibi.pose = "idle";
+            syncChibiPoseChips();
+          }
+          updateFloatingOverlays();
+        } else if (msg.cmd === "summon_center") {
+          updateSnapPillUI(null);
+          chibi.isDragging = false;
+          chibi.perchTargetEl = null;
+          if (typeof msg.posX === "number") chibi.posX = msg.posX;
+          if (typeof msg.posY === "number") chibi.posY = msg.posY;
+          if (currentForm === "chibi") {
+            chibi.pose = "idle";
+            syncChibiPoseChips();
+            chibi.triggerJellyHop(1.0);
+          } else {
+            fullEngine.setExpression("happy");
+            fullEngine.playMotion("greet");
+          }
+          updateFloatingOverlays();
+          showBubble("我回来啦！稳稳回到屏幕正中央陪你咯！", 2800);
+        } else if (msg.cmd === "set_form") {
+          setForm(msg.form);
+        } else if (msg.cmd === "set_auto_roam") {
+          syncAutoRoamUI(Boolean(msg.autoRoam));
+          if (msg.autoRoam && currentForm !== "full") setForm("full");
+        } else if (msg.cmd === "trigger_teleport") {
+          if (currentForm !== "full") setForm("full");
+          fullEngine.triggerBlinkTeleport();
+          showBubble("咻——炼金星光闪现换位！", 2400);
+        } else if (msg.cmd === "sleep_pose") {
+          if (currentForm !== "chibi") {
+            setForm("chibi");
+            setTimeout(() => {
+              chibi.setPose("sleep");
+              showBubble("变身小小只，抱着配方书安静打个盹……Zzz", 2800);
+            }, 280);
+          } else {
+            chibi.setPose("sleep");
+            showBubble("呼……抱着普拉芙妲安静打盹陪你……Zzz", 2800);
+          }
+        } else if (msg.cmd === "set_drawer") {
+          if (controlPanelEl) {
+            controlPanelEl.classList.toggle("is-collapsed", !msg.open);
+          }
+          fullEngine.resize();
+          chibi.resize();
+          updateFloatingOverlays();
+        }
+      });
+
+      window.sophieDesktop.onPerchDetached((info) => {
+        if (!info) return;
+        fullEngine.wakeFramePacing(2.8);
+        chibi.isDragging = false;
+        chibi.perchTargetEl = null;
+        updateSnapPillUI(null);
+        if (typeof info.posX === "number") chibi.posX = info.posX;
+        if (typeof info.posY === "number") chibi.posY = info.posY;
+        chibi.pose = "idle";
+        chibi.setExpression("surprised");
+        syncExpChips("surprised");
+        syncChibiPoseChips();
+        fullEngine.spawnAlchemyMorphBurst(chibi.posX, chibi.posY - 90, 0.78);
+        chibi.squashSpring.impulse(-3.0);
+        chibi.hopVelY = -145;
+        updateFloatingOverlays();
+        showBubble(`咦，「${info.title || "窗口"}」收起来啦～咻地闪现回桌面安全区陪你！`, 3200);
+      });
+
+      window.sophieDesktop.onStateUpdated((st) => {
+        if (!st) return;
+        fullEngine.fpsMode = st.fpsMode || "adaptive";
+        fullEngine.hibernated = Boolean(st.hibernated);
+        syncAutoRoamUI(Boolean(st.autoRoam));
+      });
+
+      // Hydrate persisted pet_state.json on startup
+      try {
+        const initSt = await window.sophieDesktop.getState();
+        if (initSt) {
+          fullEngine.fpsMode = initSt.fpsMode || "adaptive";
+          fullEngine.hibernated = Boolean(initSt.hibernated);
+          syncAutoRoamUI(Boolean(initSt.autoRoam));
+          if (initSt.form === "chibi") {
+            setForm("chibi", { instant: true });
+            if (initSt.dockMode === "side_peek") {
+              const stageW = getStageWidthCss();
+              chibi.sideEdge = initSt.sideEdge === "left" ? "left" : "right";
+              chibi.posX = chibi.sideEdge === "left" ? 0 : stageW;
+              chibi.posY = initSt.chibiAnchors ? initSt.chibiAnchors.sideY : Math.round(window.innerHeight * 0.54);
+              chibi.pose = "side_peek";
+              chibi.poseWeights = { idle: 0, drag: 0, side_peek: 1, perch: 0, sleep: 0 };
+              syncChibiPoseChips();
+            } else if (initSt.chibiAnchors) {
+              chibi.posX = initSt.chibiAnchors.freeX;
+              chibi.posY = initSt.chibiAnchors.freeY;
+            }
+          }
+          updateFloatingOverlays();
+
+          // Automated E2E Smoke Verification Hook (--smoke-test)
+          if (initSt.isSmokeTest) {
+            setTimeout(async () => {
+              try {
+                const bodyBg = getComputedStyle(document.body).backgroundColor;
+                const cornerHit = window.__sophieDesktopHitTest(8, 8);
+                const centerFullHit = window.__sophieDesktopHitTest(
+                  Math.round(getStageWidthCss() * 0.5),
+                  Math.round(window.innerHeight * 0.45)
+                );
+                setForm("chibi");
+                await new Promise((r) => setTimeout(r, 650));
+                const centerChibiHit = window.__sophieDesktopHitTest(
+                  Math.round(chibi.posX),
+                  Math.round(chibi.posY - 90)
+                );
+                setForm("full");
+                await new Promise((r) => setTimeout(r, 650));
+
+                window.sophieDesktop.sendSmokeReport({
+                  ok:
+                    Boolean(fullEngine.gl) &&
+                    Boolean(chibi.gl) &&
+                    fullEngine.drawOrder.length === 58 &&
+                    chibi.layers.size === 16 &&
+                    bodyBg === "rgba(0, 0, 0, 0)" &&
+                    cornerHit.ignore === true &&
+                    centerFullHit.overCharacter === true &&
+                    centerChibiHit.overCharacter === true,
+                  bodyBg,
+                  fullLayers: fullEngine.drawOrder.length,
+                  chibiLayers: chibi.layers.size,
+                  cornerClickThroughIgnore: cornerHit.ignore,
+                  centerFullHit,
+                  centerChibiHit,
+                  finalForm: unifiedAdapter.getForm(),
+                  morphCount: unifiedAdapter.getMorphCount(),
+                });
+              } catch (err) {
+                window.sophieDesktop.sendSmokeReport({
+                  ok: false,
+                  error: String(err && err.stack ? err.stack : err),
+                });
+              }
+            }, 450);
+          }
+        }
+      } catch (err) {
+        console.error("Desktop state hydration failed:", err);
+      }
+    }
   });
 })();

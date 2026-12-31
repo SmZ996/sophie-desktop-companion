@@ -1,0 +1,491 @@
+# -*- coding: utf-8 -*-
+"""
+Sophie Desktop Companion · Win32 Hardware Mouse, GDI Ghost-Border Scrubber & DWM Window Ledge Bridge.
+
+Responsibilities:
+1. Per-Monitor DPI Awareness V2 so DWM frame bounds are always exact physical pixels (zero DPI virtualization offset).
+2. Electron 35/36 Windows 11 ghost white top-border elimination (`WS_POPUP` + 32-bit zero-alpha `PatBlt(BLACKNESS)`).
+3. Direct `WS_EX_TRANSPARENT | WS_EX_LAYERED` synchronization without `SWP_FRAMECHANGED`.
+4. 125Hz (`8ms`) `GetAsyncKeyState` non-focus-stealing mouse button polling (`left`, `right`, `middle`).
+5. Z-ordered visible desktop window enumeration (`EnumWindows` + `DWMWA_EXTENDED_FRAME_BOUNDS` + `DWMWA_CLOAKED`)
+   and 60Hz live tracking of any perched target window (`perch_rect` / `perch_lost`).
+"""
+
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import sys
+import threading
+import time
+
+u32 = ctypes.windll.user32
+gdi = ctypes.windll.gdi32
+dwm = ctypes.windll.dwmapi
+k32 = ctypes.windll.kernel32
+
+# Enable Per-Monitor DPI Awareness V2 (-4) before any Win32 coordinate calls
+try:
+    u32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    u32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
+    if not u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+        u32.SetProcessDPIAware()
+except Exception:
+    try:
+        u32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+u32.GetAsyncKeyState.restype = ctypes.c_short
+u32.GetSystemMetrics.argtypes = [ctypes.c_int]
+u32.GetSystemMetrics.restype = ctypes.c_int
+u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+u32.GetCursorPos.restype = wintypes.BOOL
+u32.WindowFromPoint.argtypes = [wintypes.POINT]
+u32.WindowFromPoint.restype = wintypes.HWND
+u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+u32.GetAncestor.restype = wintypes.HWND
+u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+u32.GetClassNameW.restype = ctypes.c_int
+u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+u32.GetWindowTextLengthW.restype = ctypes.c_int
+u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+u32.GetWindowTextW.restype = ctypes.c_int
+u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+u32.GetWindowLongW.restype = ctypes.c_long
+u32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+u32.SetWindowLongW.restype = ctypes.c_long
+u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+u32.GetWindowRect.restype = wintypes.BOOL
+u32.GetWindowDC.argtypes = [wintypes.HWND]
+u32.GetWindowDC.restype = wintypes.HDC
+u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+u32.ReleaseDC.restype = ctypes.c_int
+u32.IsWindow.argtypes = [wintypes.HWND]
+u32.IsWindow.restype = wintypes.BOOL
+u32.IsWindowVisible.argtypes = [wintypes.HWND]
+u32.IsWindowVisible.restype = wintypes.BOOL
+u32.IsIconic.argtypes = [wintypes.HWND]
+u32.IsIconic.restype = wintypes.BOOL
+u32.IsZoomed.argtypes = [wintypes.HWND]
+u32.IsZoomed.restype = wintypes.BOOL
+u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+u32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+u32.EnumWindows.restype = wintypes.BOOL
+
+gdi.PatBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+gdi.PatBlt.restype = wintypes.BOOL
+
+dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+
+GWL_STYLE = -16
+GWL_EXSTYLE = -20
+WS_POPUP = 0x80000000
+WS_CAPTION_AND_BOXES = 0x00CF0000
+PATBLT_BLACKNESS = 0x00000042
+WS_EX_TOPMOST = 0x00000008
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_LAYERED = 0x00080000
+WS_EX_NOACTIVATE = 0x08000000
+GA_ROOT = 2
+
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+DWMWA_CLOAKED = 14
+
+IGNORED_CLASSES = {
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "#32768",
+    "tooltips_class32",
+    "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "XamlExplorerHostIslandWindow",
+    "Windows.UI.Core.CoreWindow",
+    "IME",
+    "MSCTFIME UI",
+    "SysShadow",
+}
+
+OWN_PID = os.getpid()
+PARENT_PID = os.getppid()
+
+state_lock = threading.Lock()
+out_lock = threading.Lock()
+running = True
+target_hwnd = 0
+desired_ignore = None
+tracked_perch_hwnd = 0
+last_perch_rect = None
+
+
+def emit_json(payload: dict) -> None:
+    line = json.dumps(payload, ensure_ascii=False)
+    with out_lock:
+        try:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+
+
+def to_signed_long(val: int) -> ctypes.c_long:
+    u = val & 0xFFFFFFFF
+    return ctypes.c_long(u if u < 0x80000000 else u - 0x100000000)
+
+
+def hwnd_to_int(h) -> int:
+    if not h:
+        return 0
+    if isinstance(h, int):
+        return h
+    return int(ctypes.cast(h, ctypes.c_void_p).value or 0)
+
+
+def get_class_name(hwnd: wintypes.HWND) -> str:
+    buf = ctypes.create_unicode_buffer(96)
+    n = u32.GetClassNameW(hwnd, buf, 96)
+    return buf.value if n > 0 else ""
+
+
+def get_window_title(hwnd: wintypes.HWND) -> str:
+    length = u32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(min(length + 2, 260))
+    u32.GetWindowTextW(hwnd, buf, len(buf))
+    return buf.value.strip()
+
+
+def is_window_cloaked(hwnd: wintypes.HWND) -> bool:
+    cloaked = wintypes.DWORD(0)
+    hr = dwm.DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        ctypes.byref(cloaked),
+        ctypes.sizeof(cloaked),
+    )
+    return hr == 0 and cloaked.value != 0
+
+
+def get_visual_frame_rect(hwnd: wintypes.HWND):
+    rc = wintypes.RECT()
+    hr = dwm.DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_EXTENDED_FRAME_BOUNDS,
+        ctypes.byref(rc),
+        ctypes.sizeof(rc),
+    )
+    if hr != 0:
+        if not u32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return None
+    return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+
+
+def clean_frameless_gdi(hwnd_val: int) -> None:
+    if not hwnd_val:
+        return
+    hwnd = wintypes.HWND(hwnd_val)
+    if not u32.IsWindow(hwnd):
+        return
+    st = u32.GetWindowLongW(hwnd, GWL_STYLE) & 0xFFFFFFFF
+    new_st = (st & (~WS_CAPTION_AND_BOXES)) | WS_POPUP
+    if new_st != st:
+        u32.SetWindowLongW(hwnd, GWL_STYLE, to_signed_long(new_st))
+    rc = wintypes.RECT()
+    if u32.GetWindowRect(hwnd, ctypes.byref(rc)):
+        w = max(1, rc.right - rc.left)
+        h = max(1, rc.bottom - rc.top)
+        hdc = u32.GetWindowDC(hwnd)
+        if hdc:
+            gdi.PatBlt(hdc, 0, 0, w, h, PATBLT_BLACKNESS)
+            u32.ReleaseDC(hwnd, hdc)
+
+
+def sync_hwnd_ignore(hwnd_val: int, ignore_flag: bool) -> None:
+    if not hwnd_val:
+        return
+    hwnd = wintypes.HWND(hwnd_val)
+    if not u32.IsWindow(hwnd):
+        return
+    ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE) & 0xFFFFFFFF
+    is_transp = bool(ex & WS_EX_TRANSPARENT)
+    has_layered = bool(ex & WS_EX_LAYERED)
+    if ignore_flag and (not is_transp or not has_layered):
+        new_ex = ex | WS_EX_TRANSPARENT | WS_EX_LAYERED
+        u32.SetWindowLongW(hwnd, GWL_EXSTYLE, to_signed_long(new_ex))
+    elif (not ignore_flag) and (is_transp or has_layered):
+        new_ex = ex & (~(WS_EX_TRANSPARENT | WS_EX_LAYERED))
+        u32.SetWindowLongW(hwnd, GWL_EXSTYLE, to_signed_long(new_ex))
+
+
+def inspect_window_under_cursor():
+    pt = wintypes.POINT()
+    if not u32.GetCursorPos(ctypes.byref(pt)):
+        return 0, False, False
+    hit = u32.WindowFromPoint(pt)
+    if not hit:
+        return 0, False, False
+    hit_cls = get_class_name(hit)
+    root = u32.GetAncestor(hit, GA_ROOT) or hit
+    root_cls = get_class_name(root)
+    is_menu = hit_cls == "#32768" or root_cls == "#32768"
+    ex = u32.GetWindowLongW(root, GWL_EXSTYLE) & 0xFFFFFFFF
+    is_topmost = bool(ex & WS_EX_TOPMOST)
+    return hwnd_to_int(root), is_menu, is_topmost
+
+
+def enumerate_visible_windows(exclude_hwnd: int) -> list:
+    results = []
+    z_idx = [0]
+
+    @WNDENUMPROC
+    def _cb(hwnd, _lparam):
+        try:
+            h_int = hwnd_to_int(hwnd)
+            if not h_int or h_int == exclude_hwnd:
+                return True
+            if not u32.IsWindowVisible(hwnd) or u32.IsIconic(hwnd):
+                return True
+
+            pid = wintypes.DWORD(0)
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in (OWN_PID, PARENT_PID):
+                return True
+
+            cls_name = get_class_name(hwnd)
+            if not cls_name or cls_name in IGNORED_CLASSES:
+                return True
+
+            if is_window_cloaked(hwnd):
+                return True
+
+            ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE) & 0xFFFFFFFF
+            # Skip click-through overlays (other desktop pets, HUDs, screen shaders)
+            if (ex & WS_EX_TRANSPARENT) and (ex & WS_EX_LAYERED):
+                return True
+
+            title = get_window_title(hwnd)
+            if not title:
+                if (ex & WS_EX_TOOLWINDOW) or (ex & WS_EX_NOACTIVATE) or cls_name == "ApplicationFrameWindow":
+                    return True
+
+            rect = get_visual_frame_rect(hwnd)
+            if not rect:
+                return True
+            left, top, right, bottom = rect
+            if (right - left) < 160 or (bottom - top) < 90:
+                return True
+
+            results.append(
+                {
+                    "hwnd": h_int,
+                    "title": title or cls_name,
+                    "className": cls_name,
+                    "left": left,
+                    "top": top,
+                    "right": right,
+                    "bottom": bottom,
+                    "zoomed": bool(u32.IsZoomed(hwnd)),
+                    "z": z_idx[0],
+                }
+            )
+            z_idx[0] += 1
+        except Exception:
+            pass
+        return True
+
+    u32.EnumWindows(_cb, 0)
+    return results
+
+
+def check_tracked_perch(hwnd_val: int, force_emit: bool = False) -> None:
+    global tracked_perch_hwnd, last_perch_rect
+    if not hwnd_val:
+        return
+    hwnd = wintypes.HWND(hwnd_val)
+    reason = None
+    if not u32.IsWindow(hwnd):
+        reason = "closed"
+    elif not u32.IsWindowVisible(hwnd):
+        reason = "hidden"
+    elif u32.IsIconic(hwnd):
+        reason = "minimized"
+    elif is_window_cloaked(hwnd):
+        reason = "cloaked"
+    elif u32.IsZoomed(hwnd):
+        reason = "maximized"
+
+    if reason is not None:
+        with state_lock:
+            if tracked_perch_hwnd == hwnd_val:
+                tracked_perch_hwnd = 0
+                last_perch_rect = None
+        emit_json({"type": "perch_lost", "hwnd": hwnd_val, "reason": reason})
+        return
+
+    rect = get_visual_frame_rect(hwnd)
+    if not rect:
+        with state_lock:
+            if tracked_perch_hwnd == hwnd_val:
+                tracked_perch_hwnd = 0
+                last_perch_rect = None
+        emit_json({"type": "perch_lost", "hwnd": hwnd_val, "reason": "invalid_rect"})
+        return
+
+    left, top, right, bottom = rect
+    if force_emit or last_perch_rect != rect:
+        last_perch_rect = rect
+        emit_json(
+            {
+                "type": "perch_rect",
+                "hwnd": hwnd_val,
+                "left": left,
+                "top": top,
+                "right": right,
+                "bottom": bottom,
+                "title": get_window_title(hwnd),
+            }
+        )
+
+
+def poll_worker() -> None:
+    prev_state = {"left": False, "right": False, "middle": False}
+    tick = 0
+    while True:
+        with state_lock:
+            if not running:
+                return
+            cur_hwnd = target_hwnd
+            cur_ignore = desired_ignore
+            cur_perch = tracked_perch_hwnd
+
+        swapped = bool(u32.GetSystemMetrics(23))  # SM_SWAPBUTTON
+        vk_left = 0x02 if swapped else 0x01
+        vk_right = 0x01 if swapped else 0x02
+        cur_state = {
+            "left": bool(u32.GetAsyncKeyState(vk_left) & 0x8000),
+            "right": bool(u32.GetAsyncKeyState(vk_right) & 0x8000),
+            "middle": bool(u32.GetAsyncKeyState(0x04) & 0x8000),
+        }
+
+        for name in ("left", "right", "middle"):
+            was_down = prev_state[name]
+            now_down = cur_state[name]
+            if now_down and not was_down:
+                root_int, is_menu, is_topmost = inspect_window_under_cursor()
+                emit_json(
+                    {
+                        "type": "btn",
+                        "state": "down",
+                        "button": name,
+                        "rootHwnd": root_int,
+                        "isMenu": is_menu,
+                        "isTopmost": is_topmost,
+                    }
+                )
+            elif was_down and not now_down:
+                emit_json({"type": "btn", "state": "up", "button": name})
+            prev_state[name] = now_down
+
+        tick += 1
+        # 60Hz (~16ms) live perched window tracking
+        if cur_perch and (tick % 2 == 0):
+            try:
+                check_tracked_perch(cur_perch, False)
+            except Exception:
+                pass
+
+        # ~96ms WS_EX_TRANSPARENT self-healing verification
+        if tick % 12 == 0 and cur_hwnd and (cur_ignore is not None):
+            try:
+                sync_hwnd_ignore(cur_hwnd, cur_ignore)
+            except Exception:
+                pass
+
+        # ~480ms GDI non-client ghost border scrubber
+        if tick >= 60:
+            tick = 0
+            if cur_hwnd and u32.IsWindowVisible(wintypes.HWND(cur_hwnd)):
+                try:
+                    clean_frameless_gdi(cur_hwnd)
+                except Exception:
+                    pass
+
+        time.sleep(0.008)
+
+
+def main() -> None:
+    global running, target_hwnd, desired_ignore, tracked_perch_hwnd, last_perch_rect
+    try:
+        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    worker = threading.Thread(target=poll_worker, daemon=True)
+    worker.start()
+    emit_json({"type": "ready", "pid": OWN_PID})
+
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+
+        cmd = msg.get("cmd")
+        if cmd == "quit":
+            with state_lock:
+                running = False
+            break
+        elif cmd == "ping":
+            emit_json({"type": "pong", "reqId": msg.get("reqId", 0)})
+        elif cmd == "set_hwnd":
+            val = int(msg.get("hwnd") or 0)
+            with state_lock:
+                target_hwnd = val
+                ign = desired_ignore
+            if val:
+                clean_frameless_gdi(val)
+                if ign is not None:
+                    sync_hwnd_ignore(val, ign)
+        elif cmd == "clean_gdi":
+            val = int(msg.get("hwnd") or target_hwnd or 0)
+            if val:
+                clean_frameless_gdi(val)
+        elif cmd == "set_ignore":
+            ign_bool = bool(msg.get("ignore"))
+            with state_lock:
+                desired_ignore = ign_bool
+                h = target_hwnd
+            if h:
+                sync_hwnd_ignore(h, ign_bool)
+        elif cmd == "list_windows":
+            with state_lock:
+                excl = target_hwnd
+            wins = enumerate_visible_windows(excl)
+            emit_json({"type": "windows", "reqId": msg.get("reqId", 0), "windows": wins})
+        elif cmd == "track_perch":
+            p_hwnd = int(msg.get("hwnd") or 0)
+            with state_lock:
+                tracked_perch_hwnd = p_hwnd
+                last_perch_rect = None
+            if p_hwnd:
+                check_tracked_perch(p_hwnd, True)
+
+    with state_lock:
+        running = False
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()
