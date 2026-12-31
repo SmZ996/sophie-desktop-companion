@@ -1,15 +1,11 @@
 /**
- * Sophie Neuenmuller (A17 Chibi Stage 1B) 2-Head-Tall Jelly Physics Renderer & Unified Dual-Form AvatarAdapter
- * - Preloads 16 zero-halo A17 Chibi layers ONCE (strictly 0 texture/RAM leaks across unlimited Full <-> Chibi morphs)
- * - 5 Chibi Poses:
- *   "idle" (Live blink + 3-stage lip-sync + 6 expressions)
- *   "drag" (Picked-up dangling & flailing + velocity pendulum swing)
- *   "side_peek" (Left/Right screen-edge koala hug: half-hidden cat-mouth peek <-> hover pop-out happy wave)
- *   "perch" (Window top-edge sitting with dangling swinging legs + live blink/expressions/lip-sync)
- *   "sleep" (Cozy sleeping hugging Plachta's alchemy book + animated floating Zzz bubbles)
- * - 2nd-Order Volume-Preserving Jelly Spring Physics (Squash & Stretch + 20-Slice Continuous Secondary Wave)
- * - 6 Pixel-Accurate Touch Hit-Zones (128x128 offscreen alpha buffer) + Hover Translucent Bottom Pill Toolbar
- * - Unified window.sophieAvatar implementing the full AvatarAdapter contract across "full" & "chibi"
+ * Sophie Neuenmuller (A17 Chibi Stage 1B.1) Pure WebGL2 FBO + Contiguous-Mesh Jelly Renderer & Unified AvatarAdapter
+ * - Composites modular Chibi pose + eyes + 3-stage mouth + decals on GPU into a 1024x1024 WebGL2 FBO (with mipmaps),
+ *   then draws the character in ONE single contiguous 24x32 shared-vertex gl.TRIANGLES mesh pass!
+ *   -> 100% mathematically ZERO horizontal/vertical slice conflation lines at ANY zoom, rotation, or jelly stretch!
+ *   -> 100% ZERO eye/mouth ghosting during Full <-> Chibi morph fades or pose cross-dissolves!
+ * - Preloads 16 static WebGL2 textures + 5 static 128x128 offscreen alpha hit-masks ONCE at startup
+ *   (zero per-frame CPU canvas compositing, zero runtime getImageData stalls, zero GPU/RAM leaks across unlimited morphs)
  */
 (function () {
   "use strict";
@@ -20,6 +16,50 @@
     const t = clamp((x - e0) / (e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
   };
+
+  const CHIBI_VERT_SRC = `#version 300 es
+  precision highp float;
+  layout(location = 0) in vec2 aPos;
+  layout(location = 1) in vec2 aUV;
+
+  uniform vec2 uTargetSize;
+  uniform int uFlipY;
+  out vec2 vUV;
+
+  void main() {
+    vUV = aUV;
+    vec2 ndc = (aPos / uTargetSize) * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, uFlipY == 1 ? -ndc.y : ndc.y, 0.0, 1.0);
+  }
+  `;
+
+  const CHIBI_FRAG_SRC = `#version 300 es
+  precision highp float;
+  in vec2 vUV;
+
+  uniform sampler2D uTex;
+  uniform float uOpacity;
+  uniform float uMorphFlash;
+  uniform int uMode; // 0 = normal premultiplied texture, 1 = ground radial shadow
+
+  out vec4 fragColor;
+
+  void main() {
+    if (uMode == 1) {
+      vec2 d = vUV * 2.0 - 1.0;
+      float r2 = dot(d, d);
+      float a = smoothstep(1.0, 0.05, r2) * uOpacity;
+      fragColor = vec4(0.04 * a, 0.05 * a, 0.09 * a, a);
+      return;
+    }
+    vec4 texel = texture(uTex, vUV);
+    if (uMorphFlash > 0.001 && texel.a > 0.01) {
+      vec3 glow = vec3(1.0, 0.91, 0.63) * texel.a;
+      texel.rgb = mix(texel.rgb, glow, clamp(uMorphFlash, 0.0, 0.88));
+    }
+    fragColor = texel * uOpacity;
+  }
+  `;
 
   class Spring1D {
     constructor(stiffness, damping, initial = 0) {
@@ -39,7 +79,6 @@
     }
   }
 
-  // Maps all 12 unified Sophie expressions onto Chibi modular eye/mouth/decal layers
   const CHIBI_EXPRESSION_MAP = {
     normal: { eyes: "normal", mouth: "closed", blush: 0.0, sweat: 0.0 },
     happy: { eyes: "happy", mouth: "closed", blush: 0.72, sweat: 0.0 },
@@ -57,50 +96,43 @@
   };
 
   class SophieChibiEngine {
-    constructor(canvas) {
+    constructor(canvas, fxHostEngine = null) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext("2d");
+      this.fxHost = fxHostEngine;
+      this.gl = canvas.getContext("webgl2", {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+      if (!this.gl) {
+        throw new Error("当前环境不支持 Q 版 WebGL2 渲染");
+      }
+
       this.manifest = null;
       this.layers = new Map();
-      this.loaded = false;
-
-      // Offscreen 1024x1024 pose+face compositor (reused every frame, zero GC churn)
-      this.compCanvas = document.createElement("canvas");
-      this.compCanvas.width = 1024;
-      this.compCanvas.height = 1024;
-      this.compCtx = this.compCanvas.getContext("2d");
-
-      // Low-res 128x128 offscreen alpha hit-test cache (Hakimi low-res collision grid technique)
+      this.poseHitMasks = new Map();
       this.hitW = 128;
       this.hitH = 128;
-      this.hitCanvas = document.createElement("canvas");
-      this.hitCanvas.width = this.hitW;
-      this.hitCanvas.height = this.hitH;
-      this.hitCtx = this.hitCanvas.getContext("2d", { willReadFrequently: true });
-      this.hitAlpha = new Uint8Array(this.hitW * this.hitH);
-      this._hitDirtyTimer = 0;
+      this.loaded = false;
 
-      // Active form & morph render state
       this.active = false;
       this.morphOpacity = 0.0;
       this.morphScale = [1.0, 1.0];
       this.morphFlash = 0.0;
 
-      // Screen positioning (CSS pixels): anchor point is feet/seat/edge depending on pose
       this.posX = 420;
       this.posY = 560;
-      this.baseHeightCss = 278; // Cute 2-head-tall desktop companion display size
+      this.baseHeightCss = 278;
       this.userScaleMul = 1.0;
 
-      // Pose state: "idle" | "drag" | "side_peek" | "perch" | "sleep"
       this.pose = "idle";
       this.poseWeights = { idle: 1, drag: 0, side_peek: 0, perch: 0, sleep: 0 };
-      this.sideEdge = "left"; // "left" | "right"
+      this.sideEdge = "left";
       this.sideHoverNear = false;
       this.perchTargetEl = null;
       this.perchRelX = 0.5;
 
-      // Expression, blink & gaze state
       this.currentExpression = "normal";
       this.autoBlink = true;
       this.blinkTimer = 2.4;
@@ -110,32 +142,158 @@
       this.gazeY = 0;
       this.mouthOpen = 0;
 
-      // 2nd-Order Jelly Spring Physics (Squash & Stretch + Tilt + Head/Ponytail Wave + Jump Hop)
-      this.squashSpring = new Spring1D(255, 12.2, 0); // +s = tall stretch, -s = wide pudding squish
-      this.tiltSpring = new Spring1D(195, 13.0, 0); // radians
-      this.headShearSpring = new Spring1D(175, 11.5, 0); // px in 1024 space
-      this.peekPopSpring = new Spring1D(185, 15.2, 0); // 0 = half-hidden cat peek, 1 = popped-out happy wave
+      this.squashSpring = new Spring1D(255, 12.2, 0);
+      this.tiltSpring = new Spring1D(195, 13.0, 0);
+      this.headShearSpring = new Spring1D(175, 11.5, 0);
+      this.peekPopSpring = new Spring1D(185, 15.2, 0);
       this.hopOffsetY = 0;
       this.hopVelY = 0;
 
-      // Drag tracking
       this.isDragging = false;
-      this.dragGrabOffsetX = 0;
-      this.dragGrabOffsetY = 0;
       this.dragVelX = 0;
       this.dragVelY = 0;
       this.lastPointerX = 0;
       this.lastPointerY = 0;
-      this.snapCandidate = null; // { kind: "left"|"right"|"ledge", x, y, el, relX, label }
+      this.snapCandidate = null;
 
-      // Sleeping Zzz particles
-      this.zzzParticles = [];
       this.zzzSpawnTimer = 0;
-
       this.time = 0;
       this.physAccum = 0;
       this.dpr = 1;
       this.onPoseChange = null;
+
+      this._initGL();
+    }
+
+    _compile(type, src) {
+      const gl = this.gl;
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        const msg = gl.getShaderInfoLog(sh);
+        gl.deleteShader(sh);
+        throw new Error("Chibi shader error: " + msg);
+      }
+      return sh;
+    }
+
+    _initGL() {
+      const gl = this.gl;
+      const prog = gl.createProgram();
+      gl.attachShader(prog, this._compile(gl.VERTEX_SHADER, CHIBI_VERT_SRC));
+      gl.attachShader(prog, this._compile(gl.FRAGMENT_SHADER, CHIBI_FRAG_SRC));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error("Chibi program link error: " + gl.getProgramInfoLog(prog));
+      }
+      this.program = prog;
+      this.uniforms = {
+        uTargetSize: gl.getUniformLocation(prog, "uTargetSize"),
+        uFlipY: gl.getUniformLocation(prog, "uFlipY"),
+        uTex: gl.getUniformLocation(prog, "uTex"),
+        uOpacity: gl.getUniformLocation(prog, "uOpacity"),
+        uMorphFlash: gl.getUniformLocation(prog, "uMorphFlash"),
+        uMode: gl.getUniformLocation(prog, "uMode"),
+      };
+
+      // 1. 1024x1024 Offscreen GPU FBO (with trilinear mipmaps for razor-sharp downscaling!)
+      this.fboSize = 1024;
+      this.fboTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.fboSize, this.fboSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+      this.fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+      // 2. Reusable 2x2 Quad VAO (used both for FBO layer compositing and soft ground shadow)
+      this.quadVao = gl.createVertexArray();
+      this.quadPosBuf = gl.createBuffer();
+      const quadUvBuf = gl.createBuffer();
+      const quadIdxBuf = gl.createBuffer();
+      this.quadPosArr = new Float32Array(8);
+
+      gl.bindVertexArray(this.quadVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quadPosBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.quadPosArr.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadUvBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdxBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 2, 1, 3]), gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+
+      // 3. Single Contiguous 24x32 Deformable Jelly Grid Mesh (shared vertices -> 0.00% seam lines!)
+      const cols = 24;
+      const rows = 32;
+      const numVerts = (cols + 1) * (rows + 1);
+      this.meshBasePos = new Float32Array(numVerts * 2);
+      this.meshDynPos = new Float32Array(numVerts * 2);
+      const uvs = new Float32Array(numVerts * 2);
+
+      let ptr = 0;
+      for (let r = 0; r <= rows; r++) {
+        const v = r / rows;
+        const wy = v * 1024.0;
+        for (let c = 0; c <= cols; c++) {
+          const u = c / cols;
+          const wx = u * 1024.0;
+          this.meshBasePos[ptr] = wx;
+          this.meshBasePos[ptr + 1] = wy;
+          // Note: FBO rendered with uFlipY=0 puts wy=0 at FBO v=0 and wy=1024 at FBO v=1!
+          uvs[ptr] = u;
+          uvs[ptr + 1] = v;
+          ptr += 2;
+        }
+      }
+
+      const indices = new Uint16Array(cols * rows * 6);
+      let ip = 0;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const i0 = r * (cols + 1) + c;
+          const i1 = i0 + 1;
+          const i2 = i0 + (cols + 1);
+          const i3 = i2 + 1;
+          indices[ip++] = i0;
+          indices[ip++] = i1;
+          indices[ip++] = i2;
+          indices[ip++] = i2;
+          indices[ip++] = i1;
+          indices[ip++] = i3;
+        }
+      }
+      this.meshIndexCount = indices.length;
+      this.meshVao = gl.createVertexArray();
+      this.meshPosBuf = gl.createBuffer();
+      const meshUvBuf = gl.createBuffer();
+      const meshIdxBuf = gl.createBuffer();
+
+      gl.bindVertexArray(this.meshVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.meshPosBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.meshDynPos.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, meshUvBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, meshIdxBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
     }
 
     async loadManifest(url) {
@@ -144,6 +302,12 @@
       this.manifest = await resp.json();
       const baseDir = url.substring(0, url.lastIndexOf("/") + 1);
       const cacheQuery = url.includes("?") ? url.substring(url.indexOf("?")) : "";
+      const gl = this.gl;
+
+      const hitOff = document.createElement("canvas");
+      hitOff.width = this.hitW;
+      hitOff.height = this.hitH;
+      const hitCtx = hitOff.getContext("2d", { willReadFrequently: true });
 
       await Promise.all(
         this.manifest.layers.map(
@@ -151,7 +315,16 @@
             new Promise((resolve, reject) => {
               const img = new Image();
               img.onload = () => {
-                this.layers.set(meta.id, { img, meta });
+                const tex = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+                this.layers.set(meta.id, { tex, meta, img });
                 resolve();
               };
               img.onerror = () => reject(new Error("Q版图层加载失败: " + meta.file));
@@ -159,10 +332,41 @@
             })
         )
       );
+
+      // Precompute static 128x128 alpha hit masks once at startup (zero runtime getImageData!)
+      const poseMap = [
+        ["idle", "pose_idle_base"],
+        ["perch", "pose_perch_base"],
+        ["side_peek", "pose_side_peek_base"],
+        ["drag", "pose_drag"],
+        ["sleep", "pose_sleep"],
+      ];
+      for (const [poseKey, layerId] of poseMap) {
+        const entry = this.layers.get(layerId);
+        if (!entry) continue;
+        const [bx, by, bw, bh] = entry.meta.bbox;
+        hitCtx.clearRect(0, 0, this.hitW, this.hitH);
+        hitCtx.drawImage(
+          entry.img,
+          (bx / 1024) * this.hitW,
+          (by / 1024) * this.hitH,
+          (bw / 1024) * this.hitW,
+          (bh / 1024) * this.hitH
+        );
+        const raw = hitCtx.getImageData(0, 0, this.hitW, this.hitH).data;
+        const mask = new Uint8Array(this.hitW * this.hitH);
+        for (let i = 0; i < this.hitW * this.hitH; i++) {
+          mask[i] = raw[i * 4 + 3];
+        }
+        this.poseHitMasks.set(poseKey, mask);
+      }
+      for (const entry of this.layers.values()) {
+        entry.img = null;
+      }
+
       this.loaded = true;
       this.resize();
       this.resetDefaultPosition();
-      this._refreshHitCache();
     }
 
     resize() {
@@ -175,7 +379,6 @@
         this.canvas.width = pw;
         this.canvas.height = ph;
       }
-      // Keep Chibi inside visible stage on resize
       if (this.pose === "side_peek") {
         this.posX = this.sideEdge === "left" ? 0 : cssW;
         this.posY = clamp(this.posY, 160, cssH - 90);
@@ -196,7 +399,6 @@
     }
 
     getRenderScaleCss() {
-      // Full chibi height in 1024 canvas is y=85..990 (~905px)
       return (this.baseHeightCss * this.userScaleMul) / 905.0;
     }
 
@@ -248,7 +450,6 @@
         if (!opts.silent) this.squashSpring.impulse(-2.3);
       }
 
-      this._hitDirtyTimer = 0;
       if (this.onPoseChange) this.onPoseChange(this.pose, this.sideEdge);
       return true;
     }
@@ -267,106 +468,12 @@
       if (!this.perchTargetEl) return;
       const rect = this.perchTargetEl.getBoundingClientRect();
       if (rect.width < 30 || rect.height < 20 || rect.top < 20 || rect.top > window.innerHeight - 15) {
-        // Fallback recovery if perched panel is collapsed or offscreen!
         this.perchTargetEl = null;
         this.setPose("idle");
         return;
       }
       this.posX = rect.left + rect.width * this.perchRelX;
       this.posY = rect.top;
-    }
-
-    _drawLayerTo(ctx, id, alpha = 1.0) {
-      if (alpha <= 0.004) return;
-      const entry = this.layers.get(id);
-      if (!entry) return;
-      const [bx, by, bw, bh] = entry.meta.bbox;
-      ctx.globalAlpha = clamp(alpha, 0, 1);
-      ctx.drawImage(entry.img, bx, by, bw, bh);
-    }
-
-    _compositeCharacter() {
-      const ctx = this.compCtx;
-      ctx.clearRect(0, 0, 1024, 1024);
-      const pw = this.poseWeights;
-
-      // Mouth weights (3-stage live lip-sync overrides static emotion mouth seamlessly)
-      const mo = this.mouthOpen;
-      const wSpeakAll = smoothstep(0.03, 0.14, mo);
-      const wOpen = smoothstep(0.42, 0.68, mo);
-      const wMid = wSpeakAll * (1.0 - wOpen);
-      const wStatic = 1.0 - wSpeakAll;
-
-      const preset = CHIBI_EXPRESSION_MAP[this.currentExpression] || CHIBI_EXPRESSION_MAP.normal;
-
-      const drawModularPose = (baseId, weight, isSidePeek = false) => {
-        if (weight <= 0.004) return;
-        this._drawLayerTo(ctx, baseId, weight);
-
-        // Determine active eye overlay & static mouth for this pose
-        let eyeType = preset.eyes;
-        let staticMouth = preset.mouth;
-        let blushOp = preset.blush;
-        let sweatOp = preset.sweat;
-
-        if (isSidePeek) {
-          const pop = smoothstep(0.25, 0.78, this.peekPopSpring.x);
-          if (pop > 0.5) {
-            eyeType = "happy";
-            staticMouth = "open_static";
-            blushOp = Math.max(blushOp, 0.72);
-          } else {
-            eyeType = this.blinkVal > 0.5 ? "blink" : "normal";
-            staticMouth = "cat";
-            blushOp = Math.max(blushOp, 0.45);
-          }
-        }
-
-        if (eyeType === "happy") {
-          this._drawLayerTo(ctx, "eyes_happy", weight);
-        } else if (eyeType === "starry") {
-          this._drawLayerTo(ctx, "eyes_starry", weight * (1 - this.blinkVal));
-          this._drawLayerTo(ctx, "eyes_blink", weight * this.blinkVal);
-        } else if (eyeType === "halfmoon") {
-          this._drawLayerTo(ctx, "eyes_halfmoon", weight * (1 - this.blinkVal));
-          this._drawLayerTo(ctx, "eyes_blink", weight * this.blinkVal);
-        } else if (eyeType === "blink") {
-          this._drawLayerTo(ctx, "eyes_blink", weight);
-        } else if (this.blinkVal > 0.02) {
-          this._drawLayerTo(ctx, "eyes_blink", weight * smoothstep(0.15, 0.75, this.blinkVal));
-        }
-
-        // Mouth overlay
-        if (wStatic > 0.005) {
-          const sm = staticMouth;
-          if (sm === "cat") this._drawLayerTo(ctx, "mouth_cat", weight * wStatic);
-          else if (sm === "pout") this._drawLayerTo(ctx, "mouth_pout", weight * wStatic);
-          else if (sm === "open_static") this._drawLayerTo(ctx, "mouth_open", weight * wStatic);
-          else if (sm === "mid_static") this._drawLayerTo(ctx, "mouth_mid", weight * wStatic);
-          else this._drawLayerTo(ctx, "mouth_closed", weight * wStatic);
-        }
-        if (wMid > 0.005) this._drawLayerTo(ctx, "mouth_mid", weight * wMid);
-        if (wOpen > 0.005) this._drawLayerTo(ctx, "mouth_open", weight * wOpen);
-
-        if (blushOp > 0.01) this._drawLayerTo(ctx, "decal_blush_lines", weight * blushOp);
-        if (sweatOp > 0.01) this._drawLayerTo(ctx, "decal_sweatdrop", weight * sweatOp);
-      };
-
-      drawModularPose("pose_idle_base", pw.idle, false);
-      drawModularPose("pose_perch_base", pw.perch, false);
-      drawModularPose("pose_side_peek_base", pw.side_peek, true);
-      this._drawLayerTo(ctx, "pose_drag", pw.drag);
-      this._drawLayerTo(ctx, "pose_sleep", pw.sleep);
-      ctx.globalAlpha = 1.0;
-    }
-
-    _refreshHitCache() {
-      this.hitCtx.clearRect(0, 0, this.hitW, this.hitH);
-      this.hitCtx.drawImage(this.compCanvas, 0, 0, this.hitW, this.hitH);
-      const data = this.hitCtx.getImageData(0, 0, this.hitW, this.hitH).data;
-      for (let i = 0; i < this.hitW * this.hitH; i++) {
-        this.hitAlpha[i] = data[i * 4 + 3];
-      }
     }
 
     _getTransformMetrics() {
@@ -388,10 +495,10 @@
 
       if (this.pose === "drag") {
         pivotX = 508;
-        pivotY = 452; // Suspended from collar under mouse!
+        pivotY = 452;
       } else if (this.pose === "perch") {
         pivotX = 511;
-        pivotY = 738; // Seated flush on window top border, legs dangling below!
+        pivotY = 738;
       } else if (this.pose === "sleep") {
         pivotX = 511;
         pivotY = 922;
@@ -399,13 +506,35 @@
         pivotX = 335;
         pivotY = 640;
         mirrorX = this.sideEdge === "right" ? -1 : 1;
-        const pop = this.peekPopSpring.x; // 0 = half-hidden, 1 = popped-out wave
+        const pop = this.peekPopSpring.x;
         const tuckCss = lerp(-56, 20, pop) * this.userScaleMul;
         screenX = this.sideEdge === "left" ? tuckCss : window.innerWidth - tuckCss;
-        baseRot += mirrorX * lerp(0.22, 0.30, pop); // Playful koala lean into screen!
+        baseRot += mirrorX * lerp(0.22, 0.30, pop);
       }
 
       return { s, jellySX, jellySY, pivotX, pivotY, screenX, screenY, mirrorX, rot: baseRot };
+    }
+
+    _evalLocalDeformed(wx, wy, legSwing, peekWave, headShear) {
+      const headWeight = smoothstep(520.0, 140.0, wy);
+      let dx = headShear * headWeight;
+
+      if (wx < 365.0 && wy >= 255.0 && wy <= 485.0) {
+        const ponyW = smoothstep(365.0, 210.0, wx);
+        return [wx + dx, wy + headShear * 0.22 * ponyW];
+      }
+
+      if (wy > 730.0) {
+        const legW = smoothstep(730.0, 960.0, wy);
+        dx += legSwing * legW;
+      }
+
+      if (this.poseWeights.side_peek > 0.05 && wx > 580.0 && wy >= 290.0 && wy <= 525.0) {
+        const armW = smoothstep(580.0, 760.0, wx) * Math.sin(clamp((wy - 290.0) / 235.0, 0, 1) * Math.PI);
+        dx += peekWave * armW * this.poseWeights.side_peek;
+      }
+
+      return [wx + dx, wy];
     }
 
     screenToChibiLocal(clientX, clientY) {
@@ -436,9 +565,11 @@
       if (lx < 0 || lx >= 1024 || ly < 0 || ly >= 1024) {
         return { hit: false, alpha: 0, zone: null, form: "chibi" };
       }
+      const mask = this.poseHitMasks.get(this.pose) || this.poseHitMasks.get("idle");
+      if (!mask) return { hit: false, alpha: 0, zone: null, form: "chibi" };
       const hx = clamp(Math.floor((lx / 1024) * this.hitW), 0, this.hitW - 1);
       const hy = clamp(Math.floor((ly / 1024) * this.hitH), 0, this.hitH - 1);
-      const alpha = this.hitAlpha[hy * this.hitW + hx];
+      const alpha = mask[hy * this.hitW + hx];
       if (alpha < 24) {
         return { hit: false, alpha, zone: null, form: "chibi" };
       }
@@ -469,13 +600,11 @@
         this._syncPerchToElement();
       }
 
-      // Smooth pose cross-dissolve weights
       const pLerp = 1 - Math.exp(-safeDt * 15.0);
       for (const k of Object.keys(this.poseWeights)) {
         this.poseWeights[k] = lerp(this.poseWeights[k], this.pose === k ? 1 : 0, pLerp);
       }
 
-      // Natural Chibi Blinking
       if (this.blinkPhase >= 0) {
         this.blinkPhase += safeDt;
         if (this.blinkPhase < 0.07) this.blinkVal = smoothstep(0, 0.07, this.blinkPhase);
@@ -493,10 +622,8 @@
         this.blinkVal = 0;
       }
 
-      // Side-peek hover pop-out target
       this.peekPopSpring.tx = this.sideHoverNear ? 1.0 : 0.0;
 
-      // Target tilt & head shear
       if (this.isDragging) {
         this.tiltSpring.tx = clamp(-this.dragVelX * 0.00055, -0.42, 0.42);
         this.squashSpring.tx = clamp(Math.hypot(this.dragVelX, this.dragVelY) * 0.00018, -0.1, 0.20);
@@ -513,7 +640,6 @@
         this.headShearSpring.tx = this.gazeX * 11.0 + Math.sin(this.time * 1.45 + 0.6) * 3.2;
       }
 
-      // Fixed 120Hz 2nd-order spring integration + vertical hop gravity
       const step = 1 / 120;
       this.physAccum += safeDt;
       while (this.physAccum >= step) {
@@ -537,77 +663,187 @@
         this.physAccum -= step;
       }
 
-      // Sleeping Zzz particles
-      if (this.pose === "sleep" && this.morphOpacity > 0.3) {
+      if (this.pose === "sleep" && this.morphOpacity > 0.3 && this.fxHost && this.fxHost.fxParticles) {
         this.zzzSpawnTimer -= safeDt;
         if (this.zzzSpawnTimer <= 0) {
           this.zzzSpawnTimer = 1.15;
           const [hx, hy] = this.chibiLocalToScreen(615, 225);
-          this.zzzParticles.push({
+          this.fxHost.fxParticles.push({
+            kind: "zzz",
             x: hx,
             y: hy,
-            vy: -22 - Math.random() * 10,
-            phase: Math.random() * Math.PI * 2,
+            vx: (Math.random() - 0.35) * 14,
+            vy: -20 - Math.random() * 10,
+            size: 14,
+            color: "#ffe49c",
+            glyph: Math.random() > 0.45 ? "Zzz" : "z",
             life: 0,
-            maxLife: 2.6,
-            glyph: this.zzzParticles.length % 2 === 0 ? "Zzz" : "z",
+            maxLife: 2.5,
           });
-        }
-      }
-      for (let i = this.zzzParticles.length - 1; i >= 0; i--) {
-        const zp = this.zzzParticles[i];
-        zp.life += safeDt;
-        if (zp.life >= zp.maxLife) {
-          this.zzzParticles.splice(i, 1);
-          continue;
-        }
-        zp.y += zp.vy * safeDt;
-        zp.x += Math.sin(this.time * 2.4 + zp.phase) * 14 * safeDt;
-      }
-
-      if (this.morphOpacity > 0.002) {
-        this._compositeCharacter();
-        this._hitDirtyTimer -= safeDt;
-        if (this._hitDirtyTimer <= 0) {
-          this._refreshHitCache();
-          this._hitDirtyTimer = 0.12;
         }
       }
     }
 
+    _buildFboCommands() {
+      const cmds = [];
+      const pw = this.poseWeights;
+      const mo = this.mouthOpen;
+      const wSpeakAll = smoothstep(0.03, 0.14, mo);
+      const wOpen = smoothstep(0.42, 0.68, mo);
+      const wMid = wSpeakAll * (1.0 - wOpen);
+      const wStatic = 1.0 - wSpeakAll;
+      const preset = CHIBI_EXPRESSION_MAP[this.currentExpression] || CHIBI_EXPRESSION_MAP.normal;
+
+      const pushLayer = (id, alpha) => {
+        const a = clamp(alpha, 0, 1);
+        if (a > 0.004) cmds.push({ id, alpha: a });
+      };
+
+      const appendModularPose = (baseId, weight, isSidePeek = false) => {
+        if (weight <= 0.004) return;
+        pushLayer(baseId, weight);
+
+        let eyeType = preset.eyes;
+        let staticMouth = preset.mouth;
+        let blushOp = preset.blush;
+        let sweatOp = preset.sweat;
+
+        if (isSidePeek) {
+          const pop = smoothstep(0.25, 0.78, this.peekPopSpring.x);
+          if (pop > 0.5) {
+            eyeType = "happy";
+            staticMouth = "open_static";
+            blushOp = Math.max(blushOp, 0.72);
+          } else {
+            eyeType = this.blinkVal > 0.5 ? "blink" : "normal";
+            staticMouth = "cat";
+            blushOp = Math.max(blushOp, 0.45);
+          }
+        }
+
+        if (eyeType === "happy") {
+          pushLayer("eyes_happy", weight);
+        } else if (eyeType === "starry") {
+          pushLayer("eyes_starry", weight * (1 - this.blinkVal));
+          pushLayer("eyes_blink", weight * this.blinkVal);
+        } else if (eyeType === "halfmoon") {
+          pushLayer("eyes_halfmoon", weight * (1 - this.blinkVal));
+          pushLayer("eyes_blink", weight * this.blinkVal);
+        } else if (eyeType === "blink") {
+          pushLayer("eyes_blink", weight);
+        } else if (this.blinkVal > 0.02) {
+          pushLayer("eyes_blink", weight * smoothstep(0.15, 0.75, this.blinkVal));
+        }
+
+        if (wStatic > 0.005) {
+          if (staticMouth === "cat") pushLayer("mouth_cat", weight * wStatic);
+          else if (staticMouth === "pout") pushLayer("mouth_pout", weight * wStatic);
+          else if (staticMouth === "open_static") pushLayer("mouth_open", weight * wStatic);
+          else if (staticMouth === "mid_static") pushLayer("mouth_mid", weight * wStatic);
+          else pushLayer("mouth_closed", weight * wStatic);
+        }
+        if (wMid > 0.005) pushLayer("mouth_mid", weight * wMid);
+        if (wOpen > 0.005) pushLayer("mouth_open", weight * wOpen);
+
+        if (blushOp > 0.01) pushLayer("decal_blush_lines", weight * blushOp);
+        if (sweatOp > 0.01) pushLayer("decal_sweatdrop", weight * sweatOp);
+      };
+
+      appendModularPose("pose_idle_base", pw.idle, false);
+      appendModularPose("pose_perch_base", pw.perch, false);
+      appendModularPose("pose_side_peek_base", pw.side_peek, true);
+      pushLayer("pose_drag", pw.drag);
+      pushLayer("pose_sleep", pw.sleep);
+      return cmds;
+    }
+
     render() {
-      const ctx = this.ctx;
-      ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      if (!this.loaded || this.morphOpacity <= 0.002) return;
-
-      const m = this._getTransformMetrics();
-      ctx.save();
-      ctx.scale(this.dpr, this.dpr);
-
-      // Soft contact shadow under feet when grounded in idle/sleep
-      if ((this.pose === "idle" || this.pose === "sleep") && !this.isDragging) {
-        const shadowAlpha = 0.24 * this.morphOpacity * clamp(1 - Math.abs(this.hopOffsetY) / 90, 0.3, 1);
-        ctx.save();
-        ctx.translate(m.screenX, this.posY + 4);
-        ctx.scale(1.0 * m.jellySX, 0.24);
-        const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 74 * this.userScaleMul);
-        grad.addColorStop(0, `rgba(10, 12, 22, ${shadowAlpha.toFixed(3)})`);
-        grad.addColorStop(1, "rgba(10, 12, 22, 0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, 74 * this.userScaleMul, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      const gl = this.gl;
+      if (!this.loaded || this.morphOpacity <= 0.002) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        return;
       }
 
-      ctx.translate(m.screenX, m.screenY);
-      ctx.rotate(m.rot);
-      ctx.scale(m.s * m.jellySX * m.mirrorX, m.s * m.jellySY);
-      ctx.globalAlpha = clamp(this.morphOpacity, 0, 1);
+      const cmds = this._buildFboCommands();
+      if (cmds.length === 0) return;
 
-      // 20-Slice Continuous Jelly Deformation (zero cut seams, soft head/ponytail wave + perch/drag leg wiggle!)
-      const SLICES = 20;
-      const sliceH = 1024 / SLICES;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.program);
+      gl.uniform1i(this.uniforms.uTex, 0);
+      gl.activeTexture(gl.TEXTURE0);
+
+      // PASS 1: Composite modular Chibi layers into 1024x1024 Offscreen GPU FBO (zero eye ghosting!)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.viewport(0, 0, this.fboSize, this.fboSize);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.uniform2f(this.uniforms.uTargetSize, this.fboSize, this.fboSize);
+      gl.uniform1i(this.uniforms.uFlipY, 0);
+      gl.uniform1i(this.uniforms.uMode, 0);
+      gl.uniform1f(this.uniforms.uMorphFlash, 0.0);
+      gl.bindVertexArray(this.quadVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quadPosBuf);
+
+      const qp = this.quadPosArr;
+      for (const cmd of cmds) {
+        const entry = this.layers.get(cmd.id);
+        if (!entry) continue;
+        const [bx, by, bw, bh] = entry.meta.bbox;
+        qp[0] = bx; qp[1] = by;
+        qp[2] = bx + bw; qp[3] = by;
+        qp[4] = bx; qp[5] = by + bh;
+        qp[6] = bx + bw; qp[7] = by + bh;
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, qp);
+        gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+        gl.uniform1f(this.uniforms.uOpacity, cmd.alpha);
+        gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+      }
+
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+
+      // PASS 2: Draw onto Screen Framebuffer via ONE Single Contiguous 24x32 Deformable Mesh (0% seam lines!)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.uniform2f(this.uniforms.uTargetSize, this.canvas.width, this.canvas.height);
+      gl.uniform1i(this.uniforms.uFlipY, 1);
+
+      const m = this._getTransformMetrics();
+      const dpr = this.dpr;
+      const cosR = Math.cos(m.rot);
+      const sinR = Math.sin(m.rot);
+      const scaleX = m.s * m.jellySX * m.mirrorX;
+      const scaleY = m.s * m.jellySY;
+
+      // 2a. Soft Ground Contact Shadow
+      if ((this.pose === "idle" || this.pose === "sleep") && !this.isDragging) {
+        const shadowAlpha = 0.25 * this.morphOpacity * clamp(1 - Math.abs(this.hopOffsetY) / 90, 0.3, 1);
+        const rx = 74 * this.userScaleMul * m.jellySX * dpr;
+        const ry = 18 * this.userScaleMul * dpr;
+        const cx = m.screenX * dpr;
+        const cy = (this.posY + 4) * dpr;
+        qp[0] = cx - rx; qp[1] = cy - ry;
+        qp[2] = cx + rx; qp[3] = cy - ry;
+        qp[4] = cx - rx; qp[5] = cy + ry;
+        qp[6] = cx + rx; qp[7] = cy + ry;
+
+        gl.uniform1i(this.uniforms.uMode, 1);
+        gl.uniform1f(this.uniforms.uOpacity, shadowAlpha);
+        gl.bindVertexArray(this.quadVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.quadPosBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, qp);
+        gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+      }
+
+      // 2b. Contiguous Deformed Chibi Mesh
       const headShear = this.headShearSpring.x;
       const legSwing =
         this.pose === "perch"
@@ -617,75 +853,29 @@
           : 0;
       const peekWave =
         this.pose === "side_peek" && this.peekPopSpring.x > 0.35
-          ? Math.sin(this.time * 9.2) * 9.5 * this.peekPopSpring.x
+          ? Math.sin(this.time * 9.2) * 11.0 * this.peekPopSpring.x
           : 0;
 
-      for (let i = 0; i < SLICES; i++) {
-        const sy0 = i * sliceH;
-        const syMid = sy0 + sliceH * 0.5;
-
-        // Upper head & fluffy ponytail inertia shear
-        const headWeight = smoothstep(520, 140, syMid);
-        let offsetX = headShear * headWeight;
-
-        // Perch / Drag lower dangling leg playful swing (below seat plane y=738)
-        if (syMid > 730) {
-          const legW = smoothstep(730, 960, syMid);
-          offsetX += legSwing * legW;
-        }
-
-        // Side-peek upper waving arm gentle oscillation
-        if (this.pose === "side_peek" && syMid >= 300 && syMid <= 520) {
-          const armBand = Math.sin(((syMid - 300) / 220) * Math.PI);
-          offsetX += peekWave * armBand;
-        }
-
-        // +0.65px overlap prevents sub-pixel transparent hairlines between adjacent canvas slices
-        const drawH = i < SLICES - 1 ? sliceH + 0.65 : sliceH;
-        ctx.drawImage(
-          this.compCanvas,
-          0,
-          sy0,
-          1024,
-          drawH,
-          -m.pivotX + offsetX,
-          sy0 - m.pivotY,
-          1024,
-          drawH
-        );
+      const base = this.meshBasePos;
+      const dyn = this.meshDynPos;
+      for (let i = 0; i < base.length; i += 2) {
+        const [lx, ly] = this._evalLocalDeformed(base[i], base[i + 1], legSwing, peekWave, headShear);
+        const dx = (lx - m.pivotX) * scaleX;
+        const dy = (ly - m.pivotY) * scaleY;
+        dyn[i] = (m.screenX + dx * cosR - dy * sinR) * dpr;
+        dyn[i + 1] = (m.screenY + dx * sinR + dy * cosR) * dpr;
       }
 
-      // Golden alchemy shimmer overlay during Full <-> Chibi morph flash
-      if (this.morphFlash > 0.02) {
-        ctx.globalCompositeOperation = "source-atop";
-        ctx.fillStyle = `rgba(255, 232, 162, ${(this.morphFlash * 0.72).toFixed(3)})`;
-        ctx.fillRect(-m.pivotX - 40, -m.pivotY - 40, 1104, 1104);
-        ctx.globalCompositeOperation = "source-over";
-      }
+      gl.uniform1i(this.uniforms.uMode, 0);
+      gl.uniform1f(this.uniforms.uOpacity, clamp(this.morphOpacity, 0, 1));
+      gl.uniform1f(this.uniforms.uMorphFlash, this.morphFlash);
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      gl.bindVertexArray(this.meshVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.meshPosBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn);
+      gl.drawElements(gl.TRIANGLES, this.meshIndexCount, gl.UNSIGNED_SHORT, 0);
 
-      ctx.restore();
-
-      // Floating Alchemy Starlight Zzz bubbles in sleep mode
-      if (this.zzzParticles.length > 0) {
-        ctx.save();
-        ctx.scale(this.dpr, this.dpr);
-        for (const zp of this.zzzParticles) {
-          const p = zp.life / zp.maxLife;
-          const a = Math.sin(p * Math.PI) * 0.9 * this.morphOpacity;
-          const sc = 0.8 + p * 0.45;
-          ctx.save();
-          ctx.translate(zp.x, zp.y);
-          ctx.scale(sc, sc);
-          ctx.globalAlpha = a;
-          ctx.font = "700 15px 'Microsoft YaHei UI', sans-serif";
-          ctx.fillStyle = "#ffe49c";
-          ctx.shadowColor = "rgba(124, 242, 255, 0.75)";
-          ctx.shadowBlur = 8;
-          ctx.fillText(zp.glyph, 0, 0);
-          ctx.restore();
-        }
-        ctx.restore();
-      }
+      gl.bindVertexArray(null);
     }
   }
 
@@ -707,8 +897,8 @@
     const chibiControlBox = document.getElementById("chibiControlBox");
     const fullPostureBox = document.getElementById("fullPostureBox");
 
-    const chibi = new SophieChibiEngine(chibiCanvas);
-    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=9");
+    const chibi = new SophieChibiEngine(chibiCanvas, fullEngine);
+    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=10");
 
     const chibiPoseLabels = {
       idle: "Q版 · 待机果冻态",
@@ -718,8 +908,8 @@
       sleep: "Q版 · 抱配方书打盹",
     };
 
-    let currentForm = "full"; // "full" | "chibi"
-    let morphAnim = null; // { from, to, t, dur, swapped }
+    let currentForm = "full";
+    let morphAnim = null;
     let morphCount = 0;
     let pillHideTimer = null;
 
@@ -820,7 +1010,6 @@
       fullEngine._ensureAudioCtx();
       morphCount++;
 
-      // Align Chibi spawn center neatly with Full-Body center when transforming Full -> Chibi
       if (desired === "chibi" && chibi.pose !== "side_peek" && chibi.pose !== "perch") {
         const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
         const [fx] = fullEngine.worldToScreen(864, 1350);
@@ -847,7 +1036,6 @@
       return setForm(next);
     };
 
-    // Per-frame co-scheduler hooked directly into fullEngine's single RAF loop (zero duplicate RAF timers!)
     fullEngine.onFrameTick = (dt) => {
       if (morphAnim) {
         morphAnim.t += dt;
@@ -928,7 +1116,6 @@
     let pointerDownInfo = null;
 
     const evaluateSnapCandidate = (clientX, clientY) => {
-      // 1. Left / Right viewport screen-edge koala snap
       if (clientX < 88) {
         return {
           kind: "side_peek",
@@ -950,7 +1137,6 @@
         };
       }
 
-      // 2. In-page Window Top-Edge Perch targets (sandboxWindowCard + controlPanel)
       const ledgeTargets = [
         { el: sandboxWindowCard, name: "窗口顶框" },
         { el: document.getElementById("controlPanel"), name: "手账面板顶框" },
@@ -959,7 +1145,6 @@
         if (!item.el || item.el.hidden || item.el.classList.contains("is-collapsed")) continue;
         const r = item.el.getBoundingClientRect();
         if (r.width < 80) continue;
-        // Chibi's seat plane sits ~85px below collar grab point
         const seatEstY = clientY + 72 * chibi.userScaleMul;
         if (clientX >= r.left + 24 && clientX <= r.right - 24 && Math.abs(seatEstY - r.top) < 54) {
           const relX = clamp((clientX - r.left) / r.width, 0.16, 0.84);
@@ -1007,7 +1192,6 @@
     });
 
     window.addEventListener("pointermove", (e) => {
-      // Hover pill detection for both Full-Body & Chibi
       if (!chibi.isDragging) {
         const hit =
           currentForm === "chibi" ? chibi.hitTest(e.clientX, e.clientY) : fullEngine.hitTest(e.clientX, e.clientY);
@@ -1016,14 +1200,12 @@
 
       if (currentForm !== "chibi") return;
 
-      // Side-peek proximity detection (mouse within 235px pops Chibi out to wave!)
       if (chibi.pose === "side_peek" && !chibi.isDragging) {
         const edgeX = chibi.sideEdge === "left" ? 0 : window.innerWidth;
         const dist = Math.hypot(e.clientX - edgeX, e.clientY - chibi.posY);
         chibi.sideHoverNear = dist < 235;
       }
 
-      // Soft gaze / head-turn tracking in Chibi
       const [hx, hy] = chibi.chibiLocalToScreen(511, 340);
       chibi.gazeX = clamp((e.clientX - hx) / (window.innerWidth * 0.35), -1, 1);
       chibi.gazeY = clamp((e.clientY - hy) / (window.innerHeight * 0.35), -1, 1);
@@ -1034,7 +1216,6 @@
           pointerDownInfo.moved = true;
           chibi.isDragging = true;
           if (chibi.pose === "side_peek") {
-            // Elastic snap-off pop when pulled off screen bezel!
             chibi.squashSpring.impulse(2.6);
           }
           chibi.setPose("drag");
@@ -1084,7 +1265,6 @@
           chibi.setExpression("happy");
           showBubble("稳稳坐到窗口顶边啦！晃着小短腿陪你干活～", 3000);
         } else {
-          // Drop landing onto floor plane beneath collar grab point with bouncy pudding squish!
           const s = chibi.getRenderScaleCss();
           chibi.posY = clamp(e.clientY + (990 - 452) * s, 210, window.innerHeight - 48);
           chibi.posX = clamp(e.clientX, 95, window.innerWidth - 95);
@@ -1096,7 +1276,6 @@
         return;
       }
 
-      // Tap / Click on one of Chibi's 6 Interactive Touch Hit-Zones!
       if (chibi.pose === "sleep") {
         chibi.setPose("idle", { keepPos: true });
         chibi.setExpression("soft");
@@ -1146,7 +1325,7 @@
         if (currentForm !== "chibi") return;
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.07 : 0.935;
-        chibi.userScaleMul = clamp(chibi.userScaleMul * factor, 0.55, 1.85);
+        chibi.userScaleMul = clamp(chibi.userScaleMul * factor, 0.55, 2.55);
         updateFloatingOverlays();
       },
       { passive: false }
@@ -1157,9 +1336,6 @@
       updateFloatingOverlays();
     });
 
-    // =========================================================================
-    // UI Controls Wiring: Dual-Form Switcher, Chibi Pose Chips & Hover Pill Bar
-    // =========================================================================
     if (btnFormFull) btnFormFull.addEventListener("click", () => setForm("full"));
     if (btnFormChibi) btnFormChibi.addEventListener("click", () => setForm("chibi"));
     if (pillToggleForm) pillToggleForm.addEventListener("click", () => toggleForm());
@@ -1205,14 +1381,12 @@
       });
     }
 
-    // Also mirror expression clicks from right-hand console onto Chibi!
     document.getElementById("expressionGroup").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-exp]");
       if (!btn) return;
       chibi.setExpression(btn.dataset.exp);
     });
 
-    // Hover Pill Quick-Toolbar Buttons
     const pillCyclePose = document.getElementById("pillCyclePose");
     if (pillCyclePose) {
       pillCyclePose.addEventListener("click", () => {
@@ -1277,9 +1451,6 @@
       });
     }
 
-    // =========================================================================
-    // Unified AvatarAdapter Public Object (window.sophieAvatar)
-    // =========================================================================
     const unifiedAdapter = new Proxy(fullEngine, {
       get(target, prop) {
         if (prop === "getForm") return () => currentForm;

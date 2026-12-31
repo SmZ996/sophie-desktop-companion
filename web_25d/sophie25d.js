@@ -1298,6 +1298,15 @@
           ctx.beginPath();
           ctx.arc(-r * 0.32, -r * 0.32, Math.max(0.8, r * 0.25), 0, Math.PI * 2);
           ctx.fill();
+        } else if (pt.kind === "zzz") {
+          const sc = 0.82 + p * 0.45;
+          ctx.scale(sc, sc);
+          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.92;
+          ctx.font = "700 15px 'Microsoft YaHei UI', sans-serif";
+          ctx.fillStyle = pt.color || "#ffe49c";
+          ctx.shadowColor = "rgba(124, 242, 255, 0.78)";
+          ctx.shadowBlur = 8;
+          ctx.fillText(pt.glyph || "Zzz", 0, 0);
         } else if (pt.kind === "puff") {
           const r = pt.size * (0.7 + p * 0.9);
           ctx.fillStyle = pt.color;
