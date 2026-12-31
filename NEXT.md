@@ -8,8 +8,8 @@
 - **Stage 1A（`A17` 等比全身初版打样）**：`已完成并存档（tag: stage1a-v1-checkpoint）`
 - **Stage 1A.1 / 1A.2（`A17` 全身终修标杆版 + 模块化动作插件机制）**：`已完成（driver-accepted，tag: stage1a.2-driver-accepted）`
 - **Stage 1B（`A17` 同款二头身 Q 版多姿态资产 + WebGL2 连续网格果冻弹簧物理 + 本体↔Q版变身沙盒）**：`已完成（driver-accepted，tag: stage1b-dual-form-chibi）`
-- **Stage 1C / 1C.1（Windows 无焦点透明穿透悬浮宿主 + 全桌面炼金闪现巡游 + 真实窗口顶边自动吸附 + 浅色桌面壁纸腋下/手肘镂空精修 · First Playable 首版闭环）**：`桌面核心功能经驾驶员实机验证正常，已完成腋下/手肘镂空三项根因修复与天蓝底零残影核验（?v=12）`
-  - **GitHub 私有仓库**：https://github.com/SmZ996/sophie-desktop-companion （`isPrivate: true`，分支 `main`）；
+- **Stage 1C / 1C.1（Windows 无焦点透明穿透悬浮宿主 + 全桌面炼金闪现巡游 + 真实窗口顶边自动吸附 + 浅色桌面壁纸腋下/手肘镂空精修 · First Playable 首版闭环）**：`已完成（driver-accepted，tag: stage1c.1-driver-accepted）`
+  - **GitHub 私有仓库**：https://github.com/SmZ996/sophie-desktop-companion （`isPrivate: true`，分支 `main`，最新验收标签 `stage1c.1-driver-accepted`）；
   - **一键启动入口**：
     - 桌面悬浮陪伴模式：双击根目录 [`启动苏菲桌面陪伴.bat`](启动苏菲桌面陪伴.bat)（已内置清除 IDE 终端 `ELECTRON_RUN_AS_NODE` 保护，加载最新 `?v=12` 净边图层）；
     - 网页调试沙盒模式：双击根目录 [`启动2.5D预览.bat`](启动2.5D预览.bat)（`?v=12` 完整保留网页端沙盒与验边对照功能）。
@@ -35,7 +35,8 @@
 
 ## 2. 当前所处关卡与下一步
 
-1. **当前停留门禁（`First Playable` 驾驶员桌面实机验收门）**：
-   - 按实施蓝图红线，完成 `Stage 1C` 首版桌面纯视觉陪伴闭环后**严格停步**，交由驾驶员在日常 Windows 桌面上亲手双击 [`启动苏菲桌面陪伴.bat`](启动苏菲桌面陪伴.bat) 挂机试用（体验无焦点穿透、全身闪现巡游、变身 Q 版拎起拖拽、屏幕边缘考拉偷看及真实软件窗口顶边 `✦ 松手吸附` 与最小化脱附手感）。
-2. **下一阶段（仅在 `Stage 1C` 经驾驶员确认 `driver-accepted` 并下达指令后启动）**：
-   - **`Stage 2`**：接入轻量化 Python 本地陪伴大脑（独立悬浮聊天框与气泡、流式情绪+动作标签联动、TTS 语音实时三段口型同步、SQLite 轻量长期记忆）及 `多时代人设 × 多服装皮肤` 衣柜热切换底座。
+1. **已跨过里程碑（`First Playable` 首版桌面纯视觉陪伴闭环 `driver-accepted`）**：
+   - `Stage 0` → `Stage 1A / 1A.1 / 1A.2` → `Stage 1B` → `Stage 1C / 1C.1` 全部实机验收通过并打标归档（`tag: stage1c.1-driver-accepted`）。按蓝图红线在此停步待命，不擅自提前滑入后端改动。
+2. **下一阶段待启动（等待驾驶员明确指令后开启 `Stage 2`）**：
+   - **`Stage 2`**：接入轻量化 Python 本地陪伴大脑（独立可聚焦悬浮聊天输入框与头顶气泡、`StreamingTagStripper` 流式情绪+炼金动作标签联动、TTS 语音分句播放与 WebAudio 实时三段口型同步、SQLite 轻量长期记忆）及 `eras/（多时代人设）× skins/（双形态服装衣柜）` 热切换底座。
+   - **开工前待拍板的 2 个小配置项**：① 对话大模型接口来源（复用本机/现有 OpenAI 兼容 API 配置还是先接某一家特定接口）；② 苏菲 TTS 语音路线（如参考 `Makise Kurisu` 本机现有 TTS 方案、Edge-TTS 零成本路线或 GPT-SoVITS / 商业音色）。
