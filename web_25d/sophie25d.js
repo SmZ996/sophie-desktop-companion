@@ -399,6 +399,13 @@
       this.demoSpeakingTimer = null;
       this.isDemoSpeaking = false;
 
+      // Stage 1B Dual-Form Morph & Chibi Co-Scheduling Hooks
+      this.fullFormActive = true;
+      this.morphOpacity = 1.0;
+      this.morphScale = [1.0, 1.0];
+      this.morphFlash = 0.0;
+      this.onFrameTick = null;
+
       this._initShaders();
     }
 
@@ -1145,6 +1152,46 @@
       this.fxRings.push({ x: toX, y: midY, r: 14, maxR: 185 * vMul, life: 0, maxLife: 0.55, rot: -0.4, kind: "aura" });
     }
 
+    spawnAlchemyMorphBurst(cssX, cssY, radiusMul = 1.0) {
+      if (!this.fxCanvas) return;
+      const rMul = clamp(radiusMul, 0.55, 1.6);
+      const puffColors = ["rgba(255, 240, 198, 0.95)", "rgba(174, 246, 255, 0.9)", "rgba(255, 198, 224, 0.9)", "rgba(255, 255, 255, 0.95)"];
+      const starColors = ["#ffe28a", "#7cf2ff", "#ffc2e2", "#ffffff"];
+      for (let i = 0; i < 20; i++) {
+        const ang = (i / 20) * Math.PI * 2 + Math.random() * 0.25;
+        const spd = (42 + Math.random() * 115) * rMul;
+        this.fxParticles.push({
+          kind: "puff",
+          x: cssX + (Math.random() - 0.5) * 34 * rMul,
+          y: cssY + (Math.random() - 0.5) * 44 * rMul,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 18,
+          size: (16 + Math.random() * 20) * rMul,
+          color: puffColors[i % puffColors.length],
+          life: 0,
+          maxLife: 0.42 + Math.random() * 0.32,
+        });
+      }
+      for (let i = 0; i < 26; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (65 + Math.random() * 165) * rMul;
+        this.fxParticles.push({
+          kind: "star",
+          x: cssX + (Math.random() - 0.5) * 28 * rMul,
+          y: cssY + (Math.random() - 0.5) * 42 * rMul,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 24,
+          size: (3.8 + Math.random() * 5.4) * rMul,
+          color: starColors[i % starColors.length],
+          life: 0,
+          maxLife: 0.38 + Math.random() * 0.40,
+        });
+      }
+      this.fxRings.push({ x: cssX, y: cssY, r: 16, maxR: 155 * rMul, life: 0, maxLife: 0.54, rot: -0.35, kind: "aura" });
+      this.fxRings.push({ x: cssX, y: cssY + 68 * rMul, r: 14, maxR: 135 * rMul, life: 0, maxLife: 0.58, rot: 0.4, kind: "ground" });
+      this._playAlchemyChime("teleport");
+    }
+
     _updateAndDrawFx(dt) {
       if (!this.fxCtx || !this.fxCanvas) return;
 
@@ -1325,8 +1372,8 @@
       this.time += safeDt;
       const t = this.time;
 
-      // 0. Autonomous Desktop Roaming State Machine (cycles all 5 postures + blink teleport!)
-      if (this.autoRoam && !this.teleportState && !this.isDemoSpeaking) {
+      // 0. Autonomous Desktop Roaming State Machine (cycles postures + blink teleport when Full-Body is active)
+      if (this.fullFormActive && this.autoRoam && !this.teleportState && !this.isDemoSpeaking) {
         this.autoRoamTimer -= safeDt;
         if (this.autoRoamTimer <= 0) {
           const roll = Math.random();
@@ -1358,7 +1405,7 @@
             this.autoRoamTimer = 4.8 + Math.random() * 1.8;
           }
         }
-      } else if (!this.activeMotion && !this.teleportState && !this.isDemoSpeaking) {
+      } else if (this.fullFormActive && !this.activeMotion && !this.teleportState && !this.isDemoSpeaking) {
         // Gentle autonomous living-companion micro-habit every ~8-12s so she never freezes like a statue!
         this.idleHabitTimer -= safeDt;
         if (this.idleHabitTimer <= 0) {
@@ -1696,7 +1743,12 @@
       const dtFactor = 1 - Math.pow(1 - alphaSmooth, safeDt * 60);
       this.smoothedMouthOpen = lerp(this.smoothedMouthOpen, rawMouthTarget, dtFactor);
 
-      this._deformAllMeshes(breath, motionRoll, motionHeadpatSquish);
+      if (this.morphOpacity > 0.002) {
+        this._deformAllMeshes(breath, motionRoll, motionHeadpatSquish);
+      }
+      if (this.onFrameTick) {
+        this.onFrameTick(safeDt);
+      }
       this._updateAndDrawFx(safeDt);
     }
 
@@ -2333,6 +2385,7 @@
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
+      if (this.morphOpacity <= 0.002) return;
 
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -2342,12 +2395,16 @@
       gl.uniform2f(this.uniforms.uWorldCenter, this.worldW * 0.5, this.worldH * 0.5);
       gl.uniform2f(this.uniforms.uViewOffset, this.viewOffset[0], this.viewOffset[1]);
       gl.uniform1f(this.uniforms.uViewScale, this.viewScale);
-      gl.uniform2f(this.uniforms.uBlinkScale, this.blinkScale[0], this.blinkScale[1]);
+      gl.uniform2f(
+        this.uniforms.uBlinkScale,
+        this.blinkScale[0] * this.morphScale[0],
+        this.blinkScale[1] * this.morphScale[1]
+      );
       gl.uniform2f(this.uniforms.uBlinkPivot, 864.0, 1180.0);
       gl.uniform2f(this.uniforms.uCheekLeft, 792.0, 444.0);
       gl.uniform2f(this.uniforms.uCheekRight, 932.0, 444.0);
       gl.uniform2f(this.uniforms.uHeadShift, this._lastHeadShiftX || 0, this._lastHeadShiftY || 0);
-      gl.uniform1f(this.uniforms.uTeleportFlash, this.teleportFlash);
+      gl.uniform1f(this.uniforms.uTeleportFlash, Math.max(this.teleportFlash, this.morphFlash));
 
       const eyeMaskLayer = this.layers.get("eye_clip_mask");
       if (eyeMaskLayer) {
@@ -2477,7 +2534,7 @@
           opacity = wMouthOpen;
         }
 
-        opacity *= this.teleportOpacity;
+        opacity *= this.teleportOpacity * this.morphOpacity;
         if (this.partOpacityOverrides.has(id)) {
           opacity *= this.partOpacityOverrides.get(id);
         }
@@ -2689,6 +2746,7 @@
     const panelToggle = document.getElementById("panelToggle");
 
     const engine = new Sophie25DEngine(canvas, fxCanvas);
+    window.__sophieFullEngine = engine;
     window.sophieAvatar = engine;
 
     const modeLabels = {
@@ -2750,7 +2808,7 @@
     };
 
     try {
-      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=7");
+      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=9");
       engine.start();
       syncBubblePosition();
       syncPupilLabel();
@@ -2804,6 +2862,7 @@
     let panStart = [0, 0];
 
     window.addEventListener("pointermove", (e) => {
+      if (!engine.fullFormActive) return;
       if (isPanning) {
         engine.panUserOffset[0] += e.clientX - panStart[0];
         engine.panUserOffset[1] += e.clientY - panStart[1];
@@ -2827,6 +2886,7 @@
     });
 
     canvas.addEventListener("pointerdown", (e) => {
+      if (!engine.fullFormActive) return;
       engine._ensureAudioCtx();
       if (e.button === 2 || e.button === 1) {
         isPanning = true;
@@ -2883,6 +2943,7 @@
     canvas.addEventListener(
       "wheel",
       (e) => {
+        if (!engine.fullFormActive) return;
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.07 : 0.935;
         engine.baseViewScale = clamp(engine.baseViewScale * factor, 0.18, 1.95);
@@ -3116,5 +3177,12 @@
         b.classList.toggle("is-active", b === btn);
       });
     });
+
+    // Notify Stage 1B Dual-Form Chibi module after all DOM helpers (showBubble, etc.) are initialized
+    window.dispatchEvent(
+      new CustomEvent("sophie:full-ready", {
+        detail: { engine, showBubble, syncModeChips, syncExpChips, syncBubblePosition },
+      })
+    );
   });
 })();

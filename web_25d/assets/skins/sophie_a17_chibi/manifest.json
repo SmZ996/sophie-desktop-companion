@@ -1,0 +1,301 @@
+{
+  "skinId": "sophie_a17_chibi",
+  "eraId": "sophie_1_novice",
+  "form": "chibi",
+  "version": "1B.0",
+  "canvasSize": [
+    1024,
+    1024
+  ],
+  "anchors": {
+    "center": [
+      508,
+      540
+    ],
+    "headCenter": [
+      511,
+      315
+    ],
+    "neckPivot": [
+      511,
+      456
+    ],
+    "feetY": 990,
+    "perchSeatY": 738,
+    "dragGrabPivot": [
+      508,
+      452
+    ],
+    "sidePeekEdgeX": 308,
+    "ponytailPivot": [
+      348,
+      316
+    ]
+  },
+  "hitZones": [
+    {
+      "id": "headtop",
+      "label": "Q版头顶头巾（摸头顺毛）",
+      "ellipse": [
+        511,
+        175,
+        175,
+        92
+      ]
+    },
+    {
+      "id": "face",
+      "label": "Q版软萌小脸（戳脸害羞）",
+      "ellipse": [
+        511,
+        355,
+        142,
+        104
+      ]
+    },
+    {
+      "id": "ponytail",
+      "label": "Q版侧边小马尾（拨弄发梢）",
+      "ellipse": [
+        282,
+        375,
+        86,
+        95
+      ]
+    },
+    {
+      "id": "belly",
+      "label": "Q版小肚子束腰（戳肚子躲痒）",
+      "ellipse": [
+        511,
+        585,
+        95,
+        110
+      ]
+    },
+    {
+      "id": "pouch",
+      "label": "薄荷蝴蝶结炼金小袋（冒星屑）",
+      "ellipse": [
+        511,
+        715,
+        215,
+        88
+      ]
+    },
+    {
+      "id": "boots",
+      "label": "Q版小短靴（果冻蹦跳）",
+      "ellipse": [
+        511,
+        905,
+        130,
+        92
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "id": "pose_idle_base",
+      "file": "layers/pose_idle_base.png",
+      "role": "pose_base",
+      "z": 10,
+      "bbox": [
+        198,
+        81,
+        556,
+        914
+      ],
+      "pose": "idle"
+    },
+    {
+      "id": "pose_perch_base",
+      "file": "layers/pose_perch_base.png",
+      "role": "pose_base",
+      "z": 10,
+      "bbox": [
+        197,
+        80,
+        587,
+        896
+      ],
+      "pose": "perch",
+      "seatY": 738
+    },
+    {
+      "id": "pose_side_peek_base",
+      "file": "layers/pose_side_peek_base.png",
+      "role": "pose_base",
+      "z": 10,
+      "bbox": [
+        197,
+        80,
+        605,
+        916
+      ],
+      "pose": "side_peek"
+    },
+    {
+      "id": "pose_drag",
+      "file": "layers/pose_drag.png",
+      "role": "pose_full",
+      "z": 10,
+      "bbox": [
+        197,
+        80,
+        562,
+        916
+      ],
+      "pose": "drag",
+      "grabPivot": [
+        506,
+        455
+      ]
+    },
+    {
+      "id": "pose_sleep",
+      "file": "layers/pose_sleep.png",
+      "role": "pose_full",
+      "z": 10,
+      "bbox": [
+        198,
+        81,
+        608,
+        846
+      ],
+      "pose": "sleep"
+    },
+    {
+      "id": "eyes_blink",
+      "file": "layers/eyes_blink.png",
+      "role": "eyes_overlay",
+      "z": 20,
+      "bbox": [
+        372,
+        253,
+        279,
+        150
+      ]
+    },
+    {
+      "id": "eyes_happy",
+      "file": "layers/eyes_happy.png",
+      "role": "eyes_overlay",
+      "z": 20,
+      "bbox": [
+        372,
+        253,
+        279,
+        150
+      ]
+    },
+    {
+      "id": "eyes_starry",
+      "file": "layers/eyes_starry.png",
+      "role": "eyes_overlay",
+      "z": 20,
+      "bbox": [
+        372,
+        253,
+        279,
+        150
+      ]
+    },
+    {
+      "id": "eyes_halfmoon",
+      "file": "layers/eyes_halfmoon.png",
+      "role": "eyes_overlay",
+      "z": 20,
+      "bbox": [
+        372,
+        253,
+        279,
+        150
+      ]
+    },
+    {
+      "id": "mouth_closed",
+      "file": "layers/mouth_closed.png",
+      "role": "mouth",
+      "z": 22,
+      "bbox": [
+        485,
+        415,
+        54,
+        19
+      ]
+    },
+    {
+      "id": "mouth_cat",
+      "file": "layers/mouth_cat.png",
+      "role": "mouth",
+      "z": 22,
+      "bbox": [
+        481,
+        407,
+        62,
+        19
+      ]
+    },
+    {
+      "id": "mouth_pout",
+      "file": "layers/mouth_pout.png",
+      "role": "mouth",
+      "z": 22,
+      "bbox": [
+        495,
+        418,
+        21,
+        16
+      ]
+    },
+    {
+      "id": "mouth_mid",
+      "file": "layers/mouth_mid.png",
+      "role": "mouth",
+      "z": 22,
+      "bbox": [
+        483,
+        403,
+        58,
+        28
+      ]
+    },
+    {
+      "id": "mouth_open",
+      "file": "layers/mouth_open.png",
+      "role": "mouth",
+      "z": 22,
+      "bbox": [
+        483,
+        407,
+        58,
+        41
+      ]
+    },
+    {
+      "id": "decal_blush_lines",
+      "file": "layers/decal_blush_lines.png",
+      "role": "decal",
+      "z": 24,
+      "bbox": [
+        384,
+        372,
+        251,
+        41
+      ]
+    },
+    {
+      "id": "decal_sweatdrop",
+      "file": "layers/decal_sweatdrop.png",
+      "role": "decal",
+      "z": 25,
+      "bbox": [
+        605,
+        267,
+        61,
+        69
+      ]
+    }
+  ]
+}
