@@ -20,6 +20,7 @@ release/
 .env
 .env.*
 !.env.example
+config/settings.toml
 config/*.local.*
 pet_state.json
 .smoke_report.json
