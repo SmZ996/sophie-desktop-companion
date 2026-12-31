@@ -1,11 +1,13 @@
 /**
- * Sophie Neuenmuller (A17 Full-Body Stage 1A) Pure WebGL2 2.5D Engine & AvatarAdapter
+ * Sophie Neuenmuller (A17 Full-Body Stage 1A.1 Benchmark) Pure WebGL2 2.5D Engine & AvatarAdapter
  * - Premultiplied-alpha WebGL2 pipeline (zero dark/white halo on transparent windows)
- * - Continuous 6-Joint Full-Body Kinematic Chain:
- *   Planted Boots -> Cushioning Knees -> Swaying Pelvis/Skirt -> Breathing Ribcage/Coat -> Flexible Neck -> 2.5D Head
- * - 3 Seamless Alchemy Pose Modes: "idle" (High A-Pose) | "staff" (Winged Alchemy Staff) | "book" (Reading Recipe Book)
- * - Alchemy Starlight Blink-Teleport VFX (rotating magic circle + particle trail + landing spring inertia)
- * - KYS 5 Live-Eye Micro-Acting Laws + AI Full-Body Grayscale Depth-Map Relief + 3-Stage LipSync
+ * - Zero-Discontinuity Continuous Full-Body Kinematic Chain:
+ *   Planted Boots -> Cushioning Knees -> Coupled Thighs/Pelvis/Skirt -> Ribcage/Coat -> Flexible Neck -> 4K Head
+ * - 5 Seamless Alchemy & Companion Postures:
+ *   "idle" | "behind" (Hands Behind Back Lean-In) | "flask" (Swirling Glowing Alchemy Flask) | "staff" (Rigid Winged Staff) | "book" (Reading Recipe Book)
+ * - 100% Rigid Euclidean Prop Transform for Staff & Glass Flask (zero spire/bulb stretching or shearing!)
+ * - 5-Dimensional Decoupled 12-Expression Rig:
+ *   4-DOF Independent Brows + Real-Time Iris Scaling (0.72x~1.22x) + Analog Half-Moon Eyelids + 6 Clean Mouths + Anime Alchemy Decals
  * - Exposes window.sophieAvatar implementing the unified AvatarAdapter contract
  */
 (function () {
@@ -79,14 +81,14 @@
     if (uBlushBoost > 0.001 && texel.a > 0.05) {
       vec2 cL = uCheekLeft + uHeadShift;
       vec2 cR = uCheekRight + uHeadShift;
-      float dL = length((vWorldPos - cL) / vec2(42.0, 27.0));
-      float dR = length((vWorldPos - cR) / vec2(42.0, 27.0));
+      float dL = length((vWorldPos - cL) / vec2(43.0, 27.0));
+      float dR = length((vWorldPos - cR) / vec2(43.0, 27.0));
       float glow = max(smoothstep(1.0, 0.05, dL), smoothstep(1.0, 0.05, dR)) * uBlushBoost;
-      vec3 targetRose = vec3(0.96, 0.50, 0.57) * texel.a;
+      vec3 targetRose = vec3(0.96, 0.49, 0.56) * texel.a;
       texel.rgb = mix(texel.rgb, targetRose, glow * 0.36);
     }
 
-    // Golden-cyan alchemical starlight shimmer during blink-teleport dematerialization/arrival
+    // Golden-cyan alchemical starlight shimmer during blink-teleport
     if (uTeleportFlash > 0.001 && texel.a > 0.01) {
       vec3 alchemyGlow = vec3(1.0, 0.91, 0.62) * texel.a;
       texel.rgb = mix(texel.rgb, alchemyGlow, clamp(uTeleportFlash, 0.0, 0.92));
@@ -95,6 +97,105 @@
     fragColor = texel * (uOpacity * maskAlpha);
   }
   `;
+
+  // ===========================================================================
+  // 5-Dimensional Decoupled 12-Expression Parameter Table (Exceeding Kurisu 04)
+  // ===========================================================================
+  const EXPRESSION_PRESETS = {
+    normal: {
+      irisScale: 1.00,
+      browYL: 0.0, browYR: 0.0, browX: 0.0, browAngL: 0.0, browAngR: 0.0, browArch: 0.0,
+      halfLid: 0.0, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "closed", smileCurve: 0.3,
+      blush: 0.0, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    happy: {
+      irisScale: 1.06,
+      browYL: -2.8, browYR: -2.8, browX: 0.0, browAngL: -0.06, browAngR: -0.06, browArch: 2.2,
+      halfLid: 0.0, happyL: 1.0, happyR: 1.0, calmLid: 0.0,
+      mouth: "closed", smileCurve: 2.4,
+      blush: 0.68, starEyes: 0.0, blushLines: 0.25, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    wink: {
+      irisScale: 1.06,
+      browYL: -2.4, browYR: 1.2, browX: 0.0, browAngL: 0.04, browAngR: -0.08, browArch: 1.6,
+      halfLid: 0.0, happyL: 0.0, happyR: 1.0, calmLid: 0.0,
+      mouth: "cat", smileCurve: 1.8,
+      blush: 0.55, starEyes: 0.25, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    soft: {
+      irisScale: 1.07,
+      browYL: 0.6, browYR: 0.6, browX: -1.0, browAngL: -0.13, browAngR: -0.13, browArch: 0.8,
+      halfLid: 0.52, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "closed", smileCurve: 1.6,
+      blush: 0.62, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    shy: {
+      irisScale: 1.09,
+      browYL: 1.6, browYR: 1.6, browX: 1.8, browAngL: -0.22, browAngR: -0.22, browArch: -0.6,
+      halfLid: 0.24, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "pout", smileCurve: -1.0,
+      blush: 1.22, starEyes: 0.0, blushLines: 1.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    excited: {
+      irisScale: 1.18,
+      browYL: -5.6, browYR: -5.6, browX: 0.0, browAngL: 0.04, browAngR: 0.04, browArch: 3.0,
+      halfLid: 0.0, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "o", smileCurve: 1.5,
+      blush: 0.82, starEyes: 1.0, blushLines: 0.72, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    thinking: {
+      irisScale: 0.96,
+      browYL: -4.4, browYR: 2.6, browX: 1.6, browAngL: -0.06, browAngR: 0.18, browArch: 1.0,
+      halfLid: 0.34, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "o", smileCurve: -0.4,
+      blush: 0.10, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    surprised: {
+      irisScale: 1.14,
+      browYL: -6.4, browYR: -6.4, browX: -1.2, browAngL: -0.08, browAngR: -0.08, browArch: 3.2,
+      halfLid: 0.0, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "o", smileCurve: 0.0,
+      blush: 0.25, starEyes: 0.35, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    shocked: {
+      irisScale: 0.74,
+      browYL: -3.2, browYR: -3.2, browX: 2.2, browAngL: -0.24, browAngR: -0.24, browArch: 1.2,
+      halfLid: 0.0, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "o", smileCurve: -1.4,
+      blush: 0.12, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 1.0,
+    },
+    speechless: {
+      irisScale: 0.79,
+      browYL: 3.4, browYR: 3.4, browX: 2.4, browAngL: 0.08, browAngR: 0.08, browArch: -1.6,
+      halfLid: 1.0, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "pout", smileCurve: -1.2,
+      blush: 0.15, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 1.0,
+    },
+    pout: {
+      irisScale: 0.92,
+      browYL: 2.2, browYR: 2.2, browX: 2.6, browAngL: -0.26, browAngR: -0.26, browArch: -1.0,
+      halfLid: 0.18, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "pout", smileCurve: -1.8,
+      blush: 0.78, starEyes: 0.0, blushLines: 0.45, teardrops: 1.0, sweatDrop: 0.0,
+    },
+    proud: {
+      irisScale: 1.04,
+      browYL: -2.4, browYR: -1.2, browX: 1.2, browAngL: 0.15, browAngR: 0.12, browArch: 1.5,
+      halfLid: 0.48, happyL: 0.0, happyR: 0.0, calmLid: 0.0,
+      mouth: "cat", smileCurve: 2.0,
+      blush: 0.48, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+    calm: {
+      irisScale: 1.00,
+      browYL: 1.0, browYR: 1.0, browX: 0.0, browAngL: -0.06, browAngR: -0.06, browArch: 0.0,
+      halfLid: 0.0, happyL: 0.0, happyR: 0.0, calmLid: 1.0,
+      mouth: "closed", smileCurve: 0.8,
+      blush: 0.25, starEyes: 0.0, blushLines: 0.0, teardrops: 0.0, sweatDrop: 0.0,
+    },
+  };
+
+  const ACTION_MODES = ["idle", "behind", "flask", "staff", "book"];
 
   class DampedSpring2D {
     constructor(stiffness, damping) {
@@ -157,24 +258,32 @@
       this.drawOrder = [];
       this.partOpacityOverrides = new Map();
 
-      // View & horizontal roam slot (-1 = Left, 0 = Center, +1 = Right)
+      // View, Zoom Modes & Horizontal Roam Slot (-1 = Left, 0 = Center, +1 = Right)
+      this.baseViewScale = 0.42;
       this.viewScale = 0.42;
+      this.dynamicZoomMul = 1.0;
       this.viewOffset = [0, 0];
       this.panUserOffset = [0, 0];
       this.closeupMode = false;
-      this.roamSlot = 0; // -1 | 0 | 1
-      this.roamNormX = 0; // smooth or teleported horizontal stage offset (-1..1)
+      this.legZoomMode = false;
+      this.roamSlot = 0;
+      this.roamNormX = 0;
 
-      // Alchemy Action Mode: "idle" | "staff" | "book"
+      // 5 Action Posture Modes: "idle" | "behind" | "flask" | "staff" | "book"
       this.actionMode = "idle";
-      this.modeWeights = { idle: 1, staff: 0, book: 0 };
-      this.staffWavePhase = 0;
+      this.modeWeights = { idle: 1, behind: 0, flask: 0, staff: 0, book: 0 };
+      this.staffFloatPhase = 0;
       this.staffFlourishTimer = 0;
+      this.staffFlourishDur = 1.45;
+      this.flaskSwirlPhase = 0;
+      this.flaskPuffTimer = 0;
       this.bookReadTimer = 0;
       this._liveOrbWorld = [1306, 314];
+      this._liveFlaskBulbWorld = [1332, 698];
+      this._liveFlaskMouthWorld = [1296, 556];
 
       // Alchemy Blink-Teleport state machine & VFX particles
-      this.teleportState = null; // { t, dur, fromSlot, toSlot, jumped, prevMode }
+      this.teleportState = null;
       this.blinkScale = [1, 1];
       this.teleportFlash = 0;
       this.teleportOpacity = 1;
@@ -182,8 +291,9 @@
       this.fxRings = [];
       this._fxVisible = false;
       this.autoRoam = false;
-      this.autoRoamTimer = 4.2;
+      this.autoRoamTimer = 4.5;
       this.onStateChange = null;
+      this.onExpressionChange = null;
 
       // Tuning sliders
       this.parallaxStrength = 1.0;
@@ -207,7 +317,8 @@
       this.curGazeX = 0;
       this.curGazeY = 0;
 
-      // 120Hz normalized damped springs (head, hair, coat flaps, pleated skirt, knee/body bounce, pendant)
+      // 120Hz normalized damped springs (including full-body hip/pelvis spring!)
+      this.hipSpring = new DampedSpring2D(36.0, 9.5);
       this.headSpring = new DampedSpring2D(46.0, 11.5);
       this.bangsSpring = new DampedSpring2D(70.0, 8.2);
       this.backHairSpring = new DampedSpring2D(38.0, 5.8);
@@ -224,17 +335,39 @@
       this.bellRollCharge = 0;
       this._prevLidClosedState = false;
 
-      // Blink state machine
-      this.blinkTimer = 2.3;
+      // Natural Blink State Machine
+      this.blinkTimer = 2.4;
       this.blinkPhase = -1;
       this.blinkValue = 0;
 
-      // Expressions: normal | happy | wink | calm | shy
+      // 5-Dimensional Interpolated Live Expression State + Optional Manual Pupil Scale Override
       this.currentExpression = "normal";
-      this.expWeights = { normal: 1, happy: 0, wink: 0, calm: 0, shy: 0 };
+      this.manualPupilScale = null; // null = auto driven by expression preset
+      this.expState = {
+        irisScale: 1.0,
+        browYL: 0.0,
+        browYR: 0.0,
+        browX: 0.0,
+        browAngL: 0.0,
+        browAngR: 0.0,
+        browArch: 0.0,
+        halfLid: 0.0,
+        happyL: 0.0,
+        happyR: 0.0,
+        calmLid: 0.0,
+        smileCurve: 0.3,
+        blush: 0.0,
+        starEyes: 0.0,
+        blushLines: 0.0,
+        teardrops: 0.0,
+        sweatDrop: 0.0,
+      };
+      this.mouthWeights = { closed: 1, cat: 0, o: 0, pout: 0 };
 
-      // One-shot motion state
+      // One-shot full-body motion state + subtle autonomous idle habit timer
       this.activeMotion = null;
+      this.idleHabitTimer = 5.5;
+      this.leanSideSign = 1;
 
       // Top-layer 3-Stage Mouth LipSync Override
       this.manualMouthOpen = 0;
@@ -325,7 +458,7 @@
         this.layers.set(item.meta.id, item);
       }
 
-      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=4";
+      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=6";
       await this._loadDepthMap(depthUrl);
       this.resize();
     }
@@ -406,40 +539,38 @@
             alphaGrid[i] = imgData[i * 4 + 3];
           }
 
-          let cols = 12;
-          let rows = 12;
-          if (meta.id === "torso_inner") {
+          let cols = 8;
+          let rows = 8;
+          if (meta.rigid) {
+            // Benchmark Guardrail: Rigid alchemy props (staff, glass flask) use minimal 2x2 rigid quad!
+            cols = 2;
+            rows = 2;
+          } else if (meta.id === "torso_inner") {
             cols = 40;
             rows = 36;
           } else if (meta.id === "legs_and_boots") {
-            cols = 28;
-            rows = 42;
+            cols = 30;
+            rows = 44;
           } else if (meta.id === "coat_front_left" || meta.id === "coat_front_right") {
             cols = 26;
             rows = 36;
           } else if (meta.id === "skirt_red" || meta.id === "coat_shadow_inner") {
             cols = 28;
             rows = 24;
-          } else if (meta.id === "arm_staff_right") {
-            cols = 26;
-            rows = 40;
           } else if (meta.id.startsWith("arm_") || meta.id === "arms_reading_book" || meta.id === "coat_back_hem") {
-            cols = 22;
-            rows = 24;
+            cols = 20;
+            rows = 22;
           } else if (meta.id === "head_base") {
             cols = 36;
             rows = 36;
           } else if (meta.id === "front_bangs" || meta.id === "bangs_shadow" || meta.id === "back_hair_left") {
             cols = 20;
             rows = 20;
-          } else if (meta.id === "upper_lash_left" || meta.id === "upper_lash_right") {
+          } else if (meta.id === "upper_lash_left" || meta.id === "upper_lash_right" || meta.id.startsWith("brow_")) {
             cols = 18;
-            rows = 8;
-          } else if (meta.id.startsWith("mouth_")) {
-            cols = 10;
-            rows = 8;
-          } else {
-            cols = 8;
+            rows = 6;
+          } else if (meta.id.startsWith("mouth_") || meta.id.startsWith("half_lid_")) {
+            cols = 12;
             rows = 8;
           }
 
@@ -456,7 +587,7 @@
           });
         };
         img.onerror = () => reject(new Error("图层加载失败: " + meta.file));
-        img.src = meta.file + "?v=4";
+        img.src = meta.file + "?v=6";
       });
     }
 
@@ -553,7 +684,6 @@
         this.canvas.width = w;
         this.canvas.height = h;
       }
-      // Keep 2D VFX overlay at 1x CSS resolution and hidden when idle for zero compositor overhead!
       this._fxDprScale = 1 / dpr;
       if (this.fxCanvas && (this.fxCanvas.width !== cssW || this.fxCanvas.height !== cssH)) {
         this.fxCanvas.width = cssW;
@@ -563,23 +693,35 @@
       const panelEl = document.getElementById("controlPanel");
       const isNarrow = window.innerWidth <= 780;
       const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
-      const availH = isNarrow && panelOpen ? h * 0.56 : h;
-      const panelW = window.innerWidth > 900 && panelOpen ? 374 * dpr : 0;
+      const availH = isNarrow && panelOpen ? h * 0.54 : h;
+      const panelW = window.innerWidth > 900 && panelOpen ? 392 * dpr : 0;
       const stageW = Math.max(300, w - panelW);
 
       if (this.closeupMode) {
-        // Upper-body 4K closeup framing (shows head down to alchemy book / skirt top)
-        const fitScale = (availH * 0.92) / 1080.0;
-        this.viewScale = fitScale;
-        const roamSpan = stageW * 0.23;
+        // 4K Upper-body & face closeup framing
+        const fitScale = (availH * 0.92) / 960.0;
+        this.baseViewScale = fitScale;
+        this.viewScale = fitScale * this.dynamicZoomMul;
+        const roamSpan = stageW * 0.22;
         this.viewOffset = [
           stageW * 0.5 + this.roamNormX * roamSpan + this.panUserOffset[0] * dpr,
-          availH * 0.54 + (this.worldH * 0.5 - 615.0) * fitScale + this.panUserOffset[1] * dpr,
+          availH * 0.53 + (this.worldH * 0.5 - 535.0) * this.viewScale + this.panUserOffset[1] * dpr,
+        ];
+      } else if (this.legZoomMode) {
+        // Skirt hem, thighs & coat hem seam inspection zoom framing!
+        const fitScale = (availH * 0.92) / 980.0;
+        this.baseViewScale = fitScale;
+        this.viewScale = fitScale * this.dynamicZoomMul;
+        const roamSpan = stageW * 0.22;
+        this.viewOffset = [
+          stageW * 0.5 + this.roamNormX * roamSpan + this.panUserOffset[0] * dpr,
+          availH * 0.50 + (this.worldH * 0.5 - 1345.0) * this.viewScale + this.panUserOffset[1] * dpr,
         ];
       } else {
-        // Full-body head-to-boots framing (leaves headroom for winged alchemy staff y=65..2255)
+        // Full-body head-to-boots framing
         const fitScale = (availH * 0.93) / 2240.0;
-        this.viewScale = fitScale;
+        this.baseViewScale = fitScale;
+        this.viewScale = fitScale * this.dynamicZoomMul;
         const roamSpan = stageW * 0.26;
         this.viewOffset = [
           stageW * 0.5 + this.roamNormX * roamSpan + this.panUserOffset[0] * dpr,
@@ -598,24 +740,43 @@
     }
 
     // =========================================================================
-    // Unified AvatarAdapter Public API + Alchemy Action & Teleport Extensions
+    // Unified AvatarAdapter Public API + 5 Postures, 12 Expressions & Pupil Zoom
     // =========================================================================
     setExpression(name) {
-      if (!Object.prototype.hasOwnProperty.call(this.expWeights, name)) return false;
+      if (!Object.prototype.hasOwnProperty.call(EXPRESSION_PRESETS, name)) return false;
       this.currentExpression = name;
+      if (this.onExpressionChange) {
+        this.onExpressionChange(name, this.getEffectivePupilScale());
+      }
       return true;
     }
 
+    setPupilScale(scaleOrNull) {
+      if (scaleOrNull === null || scaleOrNull === undefined || Number.isNaN(Number(scaleOrNull))) {
+        this.manualPupilScale = null;
+      } else {
+        this.manualPupilScale = clamp(Number(scaleOrNull), 0.70, 1.25);
+      }
+    }
+
+    getEffectivePupilScale() {
+      if (this.manualPupilScale !== null) return this.manualPupilScale;
+      return this.expState.irisScale;
+    }
+
     setActionMode(mode) {
-      if (!["idle", "staff", "book"].includes(mode)) return false;
+      if (!ACTION_MODES.includes(mode)) return false;
       if (this.actionMode !== mode) {
         this.actionMode = mode;
-        // Inject gentle cloth/arm spring impulse when switching posture
-        this.coatSpring.impulse(mode === "staff" ? 55 : -35, -25);
-        this.bangsSpring.impulse(mode === "book" ? 0 : 28, mode === "book" ? 32 : -18);
+        this.coatSpring.impulse(mode === "staff" || mode === "flask" ? 42 : -28, -22);
+        this.bangsSpring.impulse(mode === "book" ? 0 : 24, mode === "book" || mode === "behind" ? 26 : -14);
         if (mode === "staff") {
-          this.staffFlourishTimer = 1.45;
+          this.staffFlourishTimer = this.staffFlourishDur;
           this._spawnOrbSparkles(12);
+        } else if (mode === "flask") {
+          this._spawnFlaskBubbles(8);
+        } else if (mode === "behind") {
+          this.hipSpring.impulse(38 * this.leanSideSign, 0);
         } else if (mode === "book") {
           this.bookReadTimer = 0;
         }
@@ -626,16 +787,30 @@
 
     triggerStaffFlourish() {
       this.setActionMode("staff");
-      this.staffFlourishTimer = 1.55;
-      this.coatSpring.impulse(65, -35);
-      this.backHairSpring.impulse(-75, -30);
-      this._spawnOrbSparkles(20);
+      this.staffFlourishTimer = this.staffFlourishDur;
+      this.coatSpring.impulse(48, -26);
+      this.backHairSpring.impulse(-58, -22);
+      this._spawnOrbSparkles(18);
       this._playAlchemyChime("flourish");
     }
 
     /**
-     * Alchemy Starlight Blink-Teleport across horizontal desktop stage (-1 Left | 0 Center | +1 Right)
+     * Cute Alchemy Flask Mini-Puff Surprise Easter Egg!
      */
+    triggerFlaskPuff() {
+      this.setActionMode("flask");
+      this.flaskPuffTimer = 1.65;
+      this._spawnFlaskPuffCloud();
+      this.setExpression("shocked");
+      this.playMotion("startle");
+      this._playAlchemyChime("puff");
+      setTimeout(() => {
+        if (this.currentExpression === "shocked" && !this.isDemoSpeaking) {
+          this.setExpression("shy");
+        }
+      }, 1500);
+    }
+
     triggerBlinkTeleport(targetSlot = null) {
       if (this.teleportState) return false;
       let nextSlot = targetSlot;
@@ -645,7 +820,7 @@
       }
       const prevMode = this.actionMode;
       this.setActionMode("staff");
-      this.staffFlourishTimer = 1.3;
+      this.staffFlourishTimer = this.staffFlourishDur;
       this.setExpression("wink");
 
       this.teleportState = {
@@ -657,7 +832,6 @@
         prevMode,
       };
 
-      // Spawn departure magic circle at feet & chest (scaled to 1x CSS fxCanvas space)
       const sScale = this._fxDprScale || 1;
       const vMul = this.viewScale * 2.2 * sScale;
       const [fx, fy] = this.worldToScreen(864, 2195);
@@ -676,12 +850,23 @@
         tilt: 1.45,
         bounce: 1.15,
         headpat: 1.6,
-        wave_staff: 1.55,
+        lean_sway: 2.35,
+        curious_lean: 2.45,
+        humming: 2.75,
+        sigh: 1.95,
+        startle: 0.92,
+        wave_staff: 1.5,
+        swirl_flask: 1.8,
         read_book: 2.4,
         blink_teleport: 1.15,
       };
       if (name === "wave_staff") {
         this.triggerStaffFlourish();
+        return true;
+      }
+      if (name === "swirl_flask") {
+        this.setActionMode("flask");
+        this._spawnFlaskBubbles(12);
         return true;
       }
       if (name === "read_book") {
@@ -691,24 +876,40 @@
       if (name === "blink_teleport") {
         return this.triggerBlinkTeleport();
       }
-      const dur = durations[name] || 1.2;
-      this.activeMotion = { name, t: 0, dur };
+      const dur = durations[name] || 1.3;
+      this.leanSideSign = -this.leanSideSign;
+      this.activeMotion = { name, t: 0, dur, side: this.leanSideSign };
+
       if (name === "bounce") {
         this.bodyBounceSpring.impulse(0, -210);
-        this.skirtSpring.impulse(0, -145);
-        this.coatSpring.impulse(85, -135);
-        this.bangsSpring.impulse(0, -110);
-        this.backHairSpring.impulse(-80, -95);
+        this.skirtSpring.impulse(0, -140);
+        this.coatSpring.impulse(78, -130);
+        this.bangsSpring.impulse(0, -105);
+        this.backHairSpring.impulse(-75, -90);
+      } else if (name === "startle") {
+        this.bodyBounceSpring.impulse(0, -185);
+        this.hipSpring.impulse(-45 * this.leanSideSign, 0);
+        this.coatSpring.impulse(95, -110);
+        this.bangsSpring.impulse(42, -95);
+      } else if (name === "lean_sway") {
+        this.hipSpring.impulse(75 * this.leanSideSign, 0);
+        this.skirtSpring.impulse(55 * this.leanSideSign, 0);
+        this.coatSpring.impulse(-48 * this.leanSideSign, 0);
+      } else if (name === "curious_lean") {
+        this.headSpring.impulse(0, 32);
+        this.bangsSpring.impulse(28, 35);
+      } else if (name === "sigh") {
+        this.bodyBounceSpring.impulse(0, 85);
+        this.coatSpring.impulse(-25, 45);
       } else if (name === "headpat") {
         this.headSpring.impulse(32, 42);
         this.bangsSpring.impulse(55, 22);
       } else if (name === "tilt") {
-        this.bangsSpring.impulse(72, 0);
-        this.backHairSpring.impulse(-65, 0);
-        this.coatSpring.impulse(42, 0);
+        this.bangsSpring.impulse(68, 0);
+        this.backHairSpring.impulse(-60, 0);
       } else if (name === "greet" || name === "nod") {
-        this.headSpring.impulse(0, 58);
-        this.bangsSpring.impulse(0, 48);
+        this.headSpring.impulse(0, 56);
+        this.bangsSpring.impulse(0, 46);
       }
       return true;
     }
@@ -733,9 +934,6 @@
       }
     }
 
-    /**
-     * Pixel-accurate hitTest across full-body & active prop layers
-     */
     hitTest(clientX, clientY) {
       if (!this.manifest || this.drawOrder.length === 0) {
         return { hit: false, alpha: 0, zone: null };
@@ -752,14 +950,20 @@
       }
 
       const checkIds = [
+        "prop_alchemy_flask",
+        "prop_alchemy_staff",
         "arms_reading_book",
         "front_bangs",
         "head_base",
         "back_hair_left",
         "coat_front_left",
         "coat_front_right",
-        "arm_staff_right",
+        "arm_flask_sleeve_right",
+        "arm_flask_left",
+        "arm_staff_sleeve_right",
         "arm_staff_left",
+        "arm_behind_left",
+        "arm_behind_right",
         "arm_idle_left",
         "arm_idle_right",
         "whale_pendant",
@@ -770,15 +974,19 @@
 
       for (const id of checkIds) {
         if (id === "arms_reading_book" && this.modeWeights.book < 0.35) continue;
-        if ((id === "arm_staff_right" || id === "arm_staff_left") && this.modeWeights.staff < 0.35) continue;
+        if ((id === "prop_alchemy_staff" || id === "arm_staff_sleeve_right" || id === "arm_staff_left") && this.modeWeights.staff < 0.35) continue;
+        if ((id === "prop_alchemy_flask" || id === "arm_flask_sleeve_right" || id === "arm_flask_left") && this.modeWeights.flask < 0.35) continue;
+        if ((id === "arm_behind_left" || id === "arm_behind_right") && this.modeWeights.behind < 0.35) continue;
         if ((id === "arm_idle_left" || id === "arm_idle_right") && this.modeWeights.idle < 0.35) continue;
 
         const lay = this.layers.get(id);
         if (!lay) continue;
         const { meta, hitW, hitH, alphaGrid } = lay;
         const isHeadPart = id === "head_base" || id === "front_bangs" || id === "back_hair_left";
-        const lx = wx - (meta.x + (isHeadPart ? this._lastHeadShiftX || 0 : 0));
-        const ly = wy - (meta.y + (isHeadPart ? this._lastHeadShiftY || 0 : 0));
+        const shiftX = isHeadPart ? (this._lastHeadShiftX || 0) : (this._lastHipShiftX || 0) * 0.7;
+        const shiftY = isHeadPart ? (this._lastHeadShiftY || 0) : 0;
+        const lx = wx - (meta.x + shiftX);
+        const ly = wy - (meta.y + shiftY);
         if (lx >= 0 && lx < meta.w && ly >= 0 && ly < meta.h) {
           const gx = Math.min(hitW - 1, Math.floor((lx / meta.w) * hitW));
           const gy = Math.min(hitH - 1, Math.floor((ly / meta.h) * hitH));
@@ -787,8 +995,10 @@
             let zone = "body";
             if (id === "arms_reading_book") {
               zone = "book";
-            } else if (id === "arm_staff_right" && wx > 1180) {
+            } else if (id === "prop_alchemy_staff") {
               zone = "staff";
+            } else if (id === "prop_alchemy_flask") {
+              zone = "flask";
             } else if (id.startsWith("arm_")) {
               zone = "hand";
             } else if (isHeadPart) {
@@ -808,7 +1018,7 @@
     }
 
     // =========================================================================
-    // Alchemy Starlight VFX Helpers (2D Overlay Canvas)
+    // Alchemy Starlight & Glowing Potion Bubbles VFX (1x CSS Overlay Canvas)
     // =========================================================================
     _spawnOrbSparkles(count = 8) {
       if (!this.fxCanvas) return;
@@ -820,16 +1030,65 @@
       const colors = ["#ffe694", "#9ef3ff", "#ffb8d9", "#fff9e2"];
       for (let i = 0; i < count; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = (38 + Math.random() * 145) * vMul;
+        const spd = (35 + Math.random() * 135) * vMul;
         this.fxParticles.push({
-          x: ox + (Math.random() - 0.5) * 22,
-          y: oy + (Math.random() - 0.5) * 22,
+          kind: "star",
+          x: ox + (Math.random() - 0.5) * 20,
+          y: oy + (Math.random() - 0.5) * 20,
           vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 20,
-          size: (2.8 + Math.random() * 4.5) * clamp(vMul, 0.65, 1.35),
+          vy: Math.sin(ang) * spd - 18,
+          size: (2.8 + Math.random() * 4.4) * clamp(vMul, 0.65, 1.35),
           color: colors[i % colors.length],
           life: 0,
           maxLife: 0.45 + Math.random() * 0.48,
+        });
+      }
+    }
+
+    _spawnFlaskBubbles(count = 3) {
+      if (!this.fxCanvas) return;
+      const sScale = this._fxDprScale || 1;
+      const [bxRaw, byRaw] = this.worldToScreen(this._liveFlaskBulbWorld[0], this._liveFlaskBulbWorld[1]);
+      const bx = bxRaw * sScale;
+      const by = byRaw * sScale;
+      const vMul = this.viewScale * 2.1 * sScale;
+      const colors = ["#7ef4ff", "#ffe184", "#b8fbff", "#ffd195"];
+      for (let i = 0; i < count; i++) {
+        this.fxParticles.push({
+          kind: "bubble",
+          x: bx + (Math.random() - 0.5) * 26 * clamp(vMul, 0.6, 1.4),
+          y: by + (Math.random() - 0.5) * 18 * clamp(vMul, 0.6, 1.4),
+          vx: (Math.random() - 0.5) * 26 * vMul,
+          vy: -(32 + Math.random() * 58) * vMul,
+          size: (2.6 + Math.random() * 4.2) * clamp(vMul, 0.65, 1.35),
+          color: colors[i % colors.length],
+          life: 0,
+          maxLife: 0.65 + Math.random() * 0.65,
+        });
+      }
+    }
+
+    _spawnFlaskPuffCloud() {
+      if (!this.fxCanvas) return;
+      const sScale = this._fxDprScale || 1;
+      const [mxRaw, myRaw] = this.worldToScreen(this._liveFlaskMouthWorld[0], this._liveFlaskMouthWorld[1]);
+      const mx = mxRaw * sScale;
+      const my = myRaw * sScale;
+      const vMul = this.viewScale * 2.2 * sScale;
+      const puffColors = ["#f5e6ff", "#ffd6ea", "#c9f5ff", "#fff3d1"];
+      for (let i = 0; i < 18; i++) {
+        const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.9;
+        const spd = (45 + Math.random() * 115) * vMul;
+        this.fxParticles.push({
+          kind: "puff",
+          x: mx + (Math.random() - 0.5) * 14,
+          y: my + (Math.random() - 0.5) * 10,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 20,
+          size: (8.0 + Math.random() * 12.0) * clamp(vMul, 0.7, 1.45),
+          color: puffColors[i % puffColors.length],
+          life: 0,
+          maxLife: 0.55 + Math.random() * 0.55,
         });
       }
     }
@@ -849,6 +1108,7 @@
         const px = lerp(fromX, toX, u) + (Math.random() - 0.5) * 24;
         const py = arcY + (Math.random() - 0.5) * 135 * vMul;
         this.fxParticles.push({
+          kind: "star",
           x: px,
           y: py,
           vx: (toX - fromX) * 0.35 + (Math.random() - 0.5) * 80,
@@ -866,9 +1126,11 @@
     _updateAndDrawFx(dt) {
       if (!this.fxCtx || !this.fxCanvas) return;
 
-      // Ambient sparkles off the alchemy staff orb while staff mode is active
-      if (this.modeWeights.staff > 0.55 && Math.random() < dt * (this.staffFlourishTimer > 0 ? 24 : 4.5)) {
+      if (this.modeWeights.staff > 0.55 && Math.random() < dt * (this.staffFlourishTimer > 0 ? 18 : 3.8)) {
         this._spawnOrbSparkles(1);
+      }
+      if (this.modeWeights.flask > 0.55 && Math.random() < dt * (this.flaskPuffTimer > 0 ? 16 : 5.2)) {
+        this._spawnFlaskBubbles(1);
       }
 
       const hasActiveFx = this.fxRings.length > 0 || this.fxParticles.length > 0;
@@ -888,7 +1150,6 @@
       const ctx = this.fxCtx;
       ctx.clearRect(0, 0, this.fxCanvas.width, this.fxCanvas.height);
 
-      // 1. Draw rotating Alchemical Magic Circles (zero slow software shadowBlur!)
       for (let i = this.fxRings.length - 1; i >= 0; i--) {
         const rg = this.fxRings[i];
         rg.life += dt;
@@ -904,12 +1165,9 @@
 
         ctx.save();
         ctx.translate(rg.x, rg.y);
-        if (rg.kind === "ground") {
-          ctx.scale(1.0, 0.36);
-        }
+        if (rg.kind === "ground") ctx.scale(1.0, 0.36);
         ctx.rotate(rg.rot);
 
-        // Soft outer glow stroke (replaces expensive Gaussian shadowBlur)
         ctx.strokeStyle = `rgba(124, 242, 255, ${(alpha * 0.28).toFixed(3)})`;
         ctx.lineWidth = 6.0;
         ctx.beginPath();
@@ -941,7 +1199,6 @@
         ctx.restore();
       }
 
-      // 2. Draw 4-point starlight particles (fast dual-pass glow, zero shadowBlur)
       for (let i = this.fxParticles.length - 1; i >= 0; i--) {
         const pt = this.fxParticles[i];
         pt.life += dt;
@@ -951,30 +1208,52 @@
         }
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
-        pt.vx *= Math.pow(0.25, dt);
-        pt.vy = pt.vy * Math.pow(0.35, dt) - 18 * dt;
+        pt.vx *= Math.pow(0.28, dt);
+        pt.vy = pt.vy * Math.pow(0.45, dt) - (pt.kind === "bubble" ? 28 : 16) * dt;
 
         const p = pt.life / pt.maxLife;
         const alpha = Math.sin((1 - p) * Math.PI * 0.5);
-        const s = pt.size * (1 - p * 0.45);
 
         ctx.save();
         ctx.translate(pt.x, pt.y);
-        ctx.fillStyle = pt.color;
-        ctx.globalAlpha = alpha * 0.26;
-        ctx.beginPath();
-        ctx.arc(0, 0, s * 1.55, 0, Math.PI * 2);
-        ctx.fill();
+        if (pt.kind === "bubble") {
+          const r = pt.size * (0.85 + p * 0.35);
+          ctx.globalAlpha = alpha * 0.72;
+          ctx.strokeStyle = pt.color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "#ffffff";
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.beginPath();
+          ctx.arc(-r * 0.32, -r * 0.32, Math.max(0.8, r * 0.25), 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pt.kind === "puff") {
+          const r = pt.size * (0.7 + p * 0.9);
+          ctx.fillStyle = pt.color;
+          ctx.globalAlpha = alpha * 0.38;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const s = pt.size * (1 - p * 0.45);
+          ctx.fillStyle = pt.color;
+          ctx.globalAlpha = alpha * 0.26;
+          ctx.beginPath();
+          ctx.arc(0, 0, s * 1.55, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        ctx.moveTo(0, -s * 1.4);
-        ctx.quadraticCurveTo(s * 0.22, -s * 0.22, s * 1.4, 0);
-        ctx.quadraticCurveTo(s * 0.22, s * 0.22, 0, s * 1.4);
-        ctx.quadraticCurveTo(-s * 0.22, s * 0.22, -s * 1.4, 0);
-        ctx.quadraticCurveTo(-s * 0.22, -s * 0.22, 0, -s * 1.4);
-        ctx.closePath();
-        ctx.fill();
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(0, -s * 1.4);
+          ctx.quadraticCurveTo(s * 0.22, -s * 0.22, s * 1.4, 0);
+          ctx.quadraticCurveTo(s * 0.22, s * 0.22, 0, s * 1.4);
+          ctx.quadraticCurveTo(-s * 0.22, s * 0.22, -s * 1.4, 0);
+          ctx.quadraticCurveTo(-s * 0.22, -s * 0.22, 0, -s * 1.4);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
     }
@@ -982,14 +1261,19 @@
     _playAlchemyChime(kind) {
       if (!this.audioCtx || this.audioCtx.state !== "running") return;
       const now = this.audioCtx.currentTime;
-      const freqs = kind === "teleport" ? [587.33, 783.99, 1046.5, 1318.5] : [659.25, 880.0, 1174.66];
+      const freqs =
+        kind === "teleport"
+          ? [587.33, 783.99, 1046.5, 1318.5]
+          : kind === "puff"
+          ? [440.0, 349.23, 293.66]
+          : [659.25, 880.0, 1174.66];
       freqs.forEach((f, idx) => {
         const osc = this.audioCtx.createOscillator();
         const gain = this.audioCtx.createGain();
-        osc.type = "sine";
+        osc.type = kind === "puff" ? "triangle" : "sine";
         osc.frequency.setValueAtTime(f, now + idx * 0.045);
         gain.gain.setValueAtTime(0.0008, now + idx * 0.045);
-        gain.gain.exponentialRampToValueAtTime(0.025, now + idx * 0.045 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.024, now + idx * 0.045 + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0006, now + idx * 0.045 + 0.26);
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
@@ -999,7 +1283,7 @@
     }
 
     // =========================================================================
-    // Physics & Three-Layer Full-Body Animation Update
+    // Physics & Full-Body Continuous Animation Update
     // =========================================================================
     _sampleAudioLipSync() {
       if (!this.analyser || !this.audioTimeData) return 0;
@@ -1019,24 +1303,41 @@
       this.time += safeDt;
       const t = this.time;
 
-      // 0. Autonomous Desktop Roaming Demo State Machine (Read Book -> Wave Staff -> Blink Teleport!)
+      // 0. Autonomous Desktop Roaming State Machine (cycles all 5 postures + blink teleport!)
       if (this.autoRoam && !this.teleportState && !this.isDemoSpeaking) {
         this.autoRoamTimer -= safeDt;
         if (this.autoRoamTimer <= 0) {
           const roll = Math.random();
-          if (roll < 0.44) {
+          if (roll < 0.34) {
             this.triggerBlinkTeleport();
-            this.autoRoamTimer = 6.2 + Math.random() * 2.5;
-          } else if (this.actionMode !== "book" && roll < 0.78) {
+            this.autoRoamTimer = 6.0 + Math.random() * 2.2;
+          } else if (roll < 0.54 && this.actionMode !== "behind") {
+            this.setActionMode("behind");
+            this.setExpression("soft");
+            this.playMotion("curious_lean");
+            this.autoRoamTimer = 5.0 + Math.random() * 2.0;
+          } else if (roll < 0.76 && this.actionMode !== "flask") {
+            this.setActionMode("flask");
+            this.setExpression("excited");
+            this.autoRoamTimer = 5.2 + Math.random() * 2.0;
+          } else if (roll < 0.92 && this.actionMode !== "book") {
             this.setActionMode("book");
-            this.setExpression("normal");
-            this.autoRoamTimer = 5.5 + Math.random() * 2.0;
+            this.setExpression("thinking");
+            this.autoRoamTimer = 5.4 + Math.random() * 2.0;
           } else {
             this.setActionMode("idle");
             this.setExpression("happy");
-            this.playMotion("greet");
-            this.autoRoamTimer = 4.5 + Math.random() * 2.0;
+            this.playMotion("lean_sway");
+            this.autoRoamTimer = 4.6 + Math.random() * 1.8;
           }
+        }
+      } else if (!this.activeMotion && !this.teleportState && !this.isDemoSpeaking) {
+        // Gentle autonomous living-companion micro-habit every ~8-12s so she never freezes like a statue!
+        this.idleHabitTimer -= safeDt;
+        if (this.idleHabitTimer <= 0) {
+          const habits = ["lean_sway", "humming", "tilt"];
+          this.playMotion(habits[Math.floor(Math.random() * habits.length)]);
+          this.idleHabitTimer = 8.5 + Math.random() * 4.5;
         }
       }
 
@@ -1051,11 +1352,9 @@
         const p = clamp(ts.t / ts.dur, 0, 1);
 
         if (p < 0.38) {
-          // Wind-up: wave staff & charge golden glow
           const charge = smoothstep(0.08, 0.38, p);
           this.teleportFlash = charge * 0.55;
         } else if (p < 0.54) {
-          // Dematerialize pinch into vertical starlight beam!
           const pinch = smoothstep(0.38, 0.52, p);
           this.blinkScale = [lerp(1.0, 0.12, pinch), lerp(1.0, 1.14, pinch)];
           this.teleportFlash = lerp(0.55, 1.0, pinch);
@@ -1071,17 +1370,17 @@
             const [newX] = this.worldToScreen(864, 1080);
             this._spawnTeleportBurst(oldX, newX, midY, feetY);
 
-            // Arrival landing spring cushion!
-            this.bodyBounceSpring.y = -28;
-            this.bodyBounceSpring.impulse(0, 225);
-            this.skirtSpring.impulse((ts.fromSlot - ts.toSlot) * 95, 145);
-            this.coatSpring.impulse(135, 120);
-            this.backHairSpring.impulse((ts.fromSlot - ts.toSlot) * 110, 75);
-            this.bangsSpring.impulse((ts.fromSlot - ts.toSlot) * 65, 55);
+            const jumpDir = ts.fromSlot - ts.toSlot;
+            this.bodyBounceSpring.y = -26;
+            this.bodyBounceSpring.impulse(0, 215);
+            this.hipSpring.impulse(jumpDir * 85, 0);
+            this.skirtSpring.impulse(jumpDir * 95, 140);
+            this.coatSpring.impulse(125, 115);
+            this.backHairSpring.impulse(jumpDir * 105, 72);
+            this.bangsSpring.impulse(jumpDir * 62, 52);
             this.setExpression("happy");
             if (this.onStateChange) this.onStateChange(this.actionMode, this.roamSlot);
           }
-          // Rematerialize out of starlight!
           const appear = smoothstep(0.54, 0.72, p);
           this.blinkScale = [lerp(0.16, 1.0, appear), lerp(1.12, 1.0, appear)];
           this.teleportFlash = (1.0 - smoothstep(0.54, 0.85, p)) * 0.9;
@@ -1091,65 +1390,114 @@
         if (p >= 1) {
           const restore = ts.prevMode === "book" ? "idle" : ts.prevMode;
           this.teleportState = null;
-          if (!this.autoRoam && restore === "idle") {
-            this.setActionMode("idle");
+          if (!this.autoRoam && restore !== "staff") {
+            this.setActionMode(restore);
           }
           setTimeout(() => {
-            if (this.currentExpression === "happy") this.setExpression("normal");
+            if (this.currentExpression === "happy" && !this.isDemoSpeaking) this.setExpression("normal");
           }, 900);
         }
       }
 
-      // Smoothly transition actionMode weights ("idle" | "staff" | "book")
+      // Smoothly transition 5 actionMode weights
       const modeLerp = 1 - Math.exp(-safeDt * 10.5);
-      for (const k of ["idle", "staff", "book"]) {
+      for (const k of ACTION_MODES) {
         this.modeWeights[k] = lerp(this.modeWeights[k], k === this.actionMode ? 1 : 0, modeLerp);
       }
       if (this.staffFlourishTimer > 0) {
         this.staffFlourishTimer = Math.max(0, this.staffFlourishTimer - safeDt);
       }
-      this.staffWavePhase += safeDt * (this.staffFlourishTimer > 0 ? 7.2 : 2.1);
+      if (this.flaskPuffTimer > 0) {
+        this.flaskPuffTimer = Math.max(0, this.flaskPuffTimer - safeDt);
+      }
+      // Dignified Live2D floating rhythm (NO fast rubbery whipping!)
+      this.staffFloatPhase += safeDt * 1.85;
+      this.flaskSwirlPhase += safeDt * (this.flaskPuffTimer > 0 ? 5.2 : 2.65);
 
-      // 1. Base Layer: Organic breathing & subtle weight shift
+      // 1. Base Layer: Organic breathing & continuous full-body weight drift
       const breath = Math.sin(t * 1.95) * 0.78 + Math.sin(t * 3.9) * 0.22;
-      let idleDriftX = Math.sin(t * 0.85) * 0.11 + Math.sin(t * 1.73) * 0.05;
-      let idleDriftY = Math.cos(t * 1.12) * 0.07;
+      let idleDriftX = Math.sin(t * 0.82) * 0.11 + Math.sin(t * 1.71) * 0.05;
+      let idleDriftY = Math.cos(t * 1.1) * 0.07;
 
-      // Book-reading autonomous gaze & head pitch micro-acting!
-      let bookPitch = 0;
-      let bookRoll = 0;
-      if (this.modeWeights.book > 0.05) {
+      // Posture-specific subtle acting
+      let posturePitch = 0;
+      let postureRoll = 0;
+      let targetZoomMul = 1.0;
+
+      if (this.modeWeights.book > 0.02) {
         this.bookReadTimer += safeDt;
         const bw = this.modeWeights.book;
-        // Eyes scan left-to-right across the parchment pages, then carriage-return to next line!
         const lineCycle = (this.bookReadTimer * 0.42) % 1.0;
         const scanX = lineCycle < 0.82 ? lerp(-0.32, 0.32, lineCycle / 0.82) : lerp(0.32, -0.32, (lineCycle - 0.82) / 0.18);
         idleDriftX = lerp(idleDriftX, scanX, bw * 0.85);
         idleDriftY = lerp(idleDriftY, 0.56, bw * 0.9);
-        bookPitch = 0.34 * bw + Math.sin(this.bookReadTimer * 1.8) * 0.05 * bw;
-        bookRoll = Math.sin(this.bookReadTimer * 0.95) * 0.18 * bw;
+        posturePitch += (0.34 + Math.sin(this.bookReadTimer * 1.8) * 0.05) * bw;
+        postureRoll += Math.sin(this.bookReadTimer * 0.95) * 0.18 * bw;
       }
 
-      // 2. Middle Layer: One-shot motions & expression weights
+      if (this.modeWeights.behind > 0.02) {
+        // Hands behind back: playful slight forward lean-in toward screen + gentle side tilt!
+        const bhw = this.modeWeights.behind;
+        targetZoomMul += 0.048 * bhw;
+        posturePitch += 0.16 * bhw;
+        postureRoll += Math.sin(t * 1.15) * 0.22 * bhw;
+      }
+
+      if (this.modeWeights.flask > 0.02) {
+        // Swirling alchemy flask: curious glance toward the glowing flask on viewer-right!
+        const flw = this.modeWeights.flask;
+        idleDriftX = lerp(idleDriftX, 0.28 + Math.sin(this.flaskSwirlPhase) * 0.08, flw * 0.42);
+        postureRoll += -0.10 * flw;
+      }
+
+      // 2. Middle Layer: Full-Body Micro-Habit Motions
       let motionYaw = 0;
-      let motionPitch = bookPitch;
-      let motionRoll = bookRoll;
+      let motionPitch = posturePitch;
+      let motionRoll = postureRoll;
       let motionLiftY = 0;
+      let motionHipX = 0;
       let motionHeadpatSquish = 0;
 
       if (this.activeMotion) {
         this.activeMotion.t += safeDt;
         const p = clamp(this.activeMotion.t / this.activeMotion.dur, 0, 1);
         const env = Math.sin(p * Math.PI);
+        const side = this.activeMotion.side || 1;
         const name = this.activeMotion.name;
+
         if (name === "greet" || name === "nod") {
-          motionPitch += Math.sin(p * Math.PI * 2.0) * 0.62 * (1 - p * 0.35);
+          motionPitch += Math.sin(p * Math.PI * 2.0) * 0.60 * (1 - p * 0.35);
           motionRoll += env * 0.15;
         } else if (name === "tilt") {
-          motionRoll += Math.sin(p * Math.PI) * 0.85;
-          motionYaw += Math.sin(p * Math.PI) * 0.32;
+          motionRoll += env * 0.82 * side;
+          motionYaw += env * 0.28 * side;
+          motionHipX -= env * 11.0 * side;
+        } else if (name === "lean_sway") {
+          // Natural full-body contrapposto weight shift: hips shift one way, shoulders/head counterbalance!
+          motionHipX += env * 22.0 * side;
+          motionRoll -= env * 0.46 * side;
+          motionYaw += env * 0.22 * side;
+          motionLiftY += env * 4.5;
+        } else if (name === "curious_lean") {
+          // Leans closer to screen to inspect user!
+          targetZoomMul += env * 0.065;
+          motionPitch += env * 0.32;
+          motionRoll += Math.sin(p * Math.PI * 1.5) * 0.28 * env;
+          motionLiftY += env * 5.0;
+        } else if (name === "humming") {
+          const sway = Math.sin(p * Math.PI * 4.0) * env;
+          motionHipX += sway * 15.0;
+          motionRoll += sway * 0.48;
+          motionLiftY += -Math.abs(Math.cos(p * Math.PI * 4.0)) * 5.5 * env;
+        } else if (name === "sigh") {
+          const riseFall = p < 0.35 ? smoothstep(0, 0.35, p) : 1.0 - smoothstep(0.35, 1.0, p) * 1.45;
+          motionLiftY += -riseFall * 8.5;
+          motionPitch += smoothstep(0.3, 0.85, p) * (1 - p * 0.4) * 0.42;
+        } else if (name === "startle") {
+          motionLiftY = -Math.sin(clamp(p * 2.2, 0, 1) * Math.PI) * 18.0;
+          motionPitch -= env * 0.25;
         } else if (name === "bounce") {
-          motionLiftY = -Math.abs(Math.sin(p * Math.PI * 2.0)) * 22.0 * (1 - p * 0.4);
+          motionLiftY = -Math.abs(Math.sin(p * Math.PI * 2.0)) * 21.0 * (1 - p * 0.4);
         } else if (name === "headpat") {
           motionHeadpatSquish = env;
           motionPitch += env * 0.36;
@@ -1160,9 +1508,21 @@
         }
       }
 
-      const expSpeed = 1 - Math.exp(-safeDt * 11.0);
-      for (const key of Object.keys(this.expWeights)) {
-        this.expWeights[key] = lerp(this.expWeights[key], key === this.currentExpression ? 1 : 0, expSpeed);
+      // Smooth dynamic zoom (lean-in effect)
+      const prevZoom = this.dynamicZoomMul;
+      this.dynamicZoomMul = lerp(this.dynamicZoomMul, targetZoomMul, 1 - Math.exp(-safeDt * 8.5));
+      if (Math.abs(this.dynamicZoomMul - prevZoom) > 0.0004) {
+        this.viewScale = this.baseViewScale * this.dynamicZoomMul;
+      }
+
+      // 2.5 Smooth 5-Dimensional Expression Parameter Interpolation
+      const targetPreset = EXPRESSION_PRESETS[this.currentExpression] || EXPRESSION_PRESETS.normal;
+      const expLerp = 1 - Math.exp(-safeDt * 10.5);
+      for (const k of Object.keys(this.expState)) {
+        this.expState[k] = lerp(this.expState[k], targetPreset[k], expLerp);
+      }
+      for (const mk of ["closed", "cat", "o", "pout"]) {
+        this.mouthWeights[mk] = lerp(this.mouthWeights[mk], targetPreset.mouth === mk ? 1 : 0, expLerp);
       }
 
       // Natural Blink State Machine
@@ -1196,7 +1556,6 @@
       this.curGazeX = lerp(this.curGazeX, targetGX, gazeLerp);
       this.curGazeY = lerp(this.curGazeY, targetGY, gazeLerp);
 
-      // KYS Law 2 & Law 5 triggers
       const avgLidClosed = 0.5 * (this._effectiveLidClose(true) + this._effectiveLidClose(false));
       const isNowClosed = avgLidClosed > 0.62;
       if (isNowClosed) {
@@ -1216,6 +1575,14 @@
 
       this.headSpring.tx = (this.curGazeX * 0.85 + motionYaw) * this.parallaxStrength;
       this.headSpring.ty = (this.curGazeY * 0.78 + motionPitch) * this.parallaxStrength;
+      // Full-body hip/pelvis target follows natural weight shift + motionHipX + coupled upper-body turn!
+      this.hipSpring.tx =
+        Math.sin(t * 0.74) * 4.8 +
+        Math.sin(t * 1.48) * 1.8 * this.modeWeights.behind +
+        motionHipX +
+        this.headSpring.tx * 7.8;
+      this.hipSpring.ty = 0;
+
       this.bodyBounceSpring.tx = 0;
       this.bodyBounceSpring.ty = motionLiftY;
 
@@ -1231,8 +1598,10 @@
       while (this.physAccum >= fixedStep) {
         const prevHx = this.headSpring.x;
         const prevHy = this.headSpring.y;
+        const prevHipX = this.hipSpring.x;
         const prevBy = this.bodyBounceSpring.y;
 
+        this.hipSpring.step(fixedStep);
         this.headSpring.step(fixedStep);
         this.bodyBounceSpring.step(fixedStep);
         this.pupilSpring.step(fixedStep);
@@ -1241,6 +1610,7 @@
 
         const headVelX = (this.headSpring.x - prevHx) / fixedStep;
         const headVelY = (this.headSpring.y - prevHy) / fixedStep;
+        const hipVelX = (this.hipSpring.x - prevHipX) / fixedStep;
         const bodyVelY = (this.bodyBounceSpring.y - prevBy) / fixedStep;
 
         const windWave =
@@ -1260,12 +1630,11 @@
         this.sideLocksSpring.ty = (-headVelY * 1.6 + Math.cos(this.time * 3.3) * 2.0 * this.windStrength) * this.physicsStrength;
         this.sideLocksSpring.step(fixedStep);
 
-        // Coat front panels & pleated skirt react to wind, torso lean & vertical landing velocity!
-        this.coatSpring.tx = (windWave * 1.35 - headVelX * 2.4 + Math.abs(bodyVelY) * 0.025) * this.physicsStrength;
+        this.coatSpring.tx = (windWave * 1.35 - headVelX * 2.0 - hipVelX * 0.08 + Math.abs(bodyVelY) * 0.025) * this.physicsStrength;
         this.coatSpring.ty = (-bodyVelY * 0.045 + breath * 2.2) * this.physicsStrength;
         this.coatSpring.step(fixedStep);
 
-        this.skirtSpring.tx = (windWave * 1.05 - headVelX * 1.8 - this.headSpring.x * 3.2) * this.physicsStrength;
+        this.skirtSpring.tx = (windWave * 1.0 - hipVelX * 0.11 - headVelX * 1.4 - this.headSpring.x * 2.4) * this.physicsStrength;
         this.skirtSpring.ty = (-bodyVelY * 0.038 + breath * 1.4) * this.physicsStrength;
         this.skirtSpring.step(fixedStep);
 
@@ -1294,13 +1663,18 @@
       const gl = this.gl;
       const hx = this.headSpring.x;
       const hy = this.headSpring.y;
+      const hipX = clamp(this.hipSpring.x, -38, 38);
       const bounceY = this.bodyBounceSpring.y;
       const mouthOpen = this.smoothedMouthOpen;
+      const es = this.expState;
+      const livePupilScale = this.getEffectivePupilScale();
+
+      this._lastHipShiftX = hipX;
 
       // =======================================================================
-      // 6-Joint Continuous Full-Body Chain (1728x2304 space):
-      // Boots (y=2248, planted 0 slip) -> Knees (y=1625, flex cushion) ->
-      // Pelvis/Waist (y=925) -> Ribcage/Shoulders -> Flexible Neck (y=556) -> Head
+      // Zero-Discontinuity Continuous Full-Body Chain (1728x2304 space):
+      // Boots (y=2248, planted 0 slip) -> Smooth S-Curve through Calves/Knees/Thighs ->
+      // Coupled Pelvis/Waist (y=925) -> Ribcage/Shoulders -> Flexible Neck -> 4K Head
       // =======================================================================
       const feetY = 2248.0;
       const waistRestX = 864.0;
@@ -1308,35 +1682,33 @@
       const neckRestX = 863.0;
       const neckRestY = 556.0;
 
-      // Upward jump lifts boots slightly; downward landing cushions into knees while boots stay planted at feetY!
       const airJumpLiftY = Math.min(0, bounceY * 0.55);
-      const kneeCushionY = Math.max(0, bounceY * 0.85) + (1 - breath) * 1.4;
-      const hipSwayX = Math.sin(this.time * 0.92) * 3.2 + hx * 4.6;
+      const kneeCushionY = Math.max(0, bounceY * 0.85) + (1 - breath) * 1.4 + Math.abs(hipX) * 0.08;
 
-      // 1. Legs & Pelvis kinematic evaluator (wy: 925..2255)
+      // 1. Continuous Unbroken Lower Body Evaluator (wy: 925..2255)
+      // Notice: smoothstep(2248, 925, wy) reaches 1.0 smoothly at waistRestY=925 with C^1 zero-kink derivative!
       const evalLowerBody = (wx, wy) => {
-        const legUp = smoothstep(feetY, 1020.0, wy); // 0 at boot soles -> 1 at pelvis/waist
-        const kneeArc = Math.sin(clamp((feetY - wy) / (feetY - 1020.0), 0, 1) * Math.PI);
-        // Subtle 2.5D leg depth relief
+        const legUp = smoothstep(feetY, waistRestY, wy); // 0 at boot soles -> ~0.70 at upper thighs -> 1.0 at waist
+        const kneeArc = Math.sin(clamp((feetY - wy) / (feetY - waistRestY), 0, 1) * Math.PI);
         let legDepth = 0;
         if (this.kysDepthMode && this.depthGrid) {
           const d = this._sampleDepth(wx, wy);
-          if (d !== null) legDepth = d * 2.2 * legUp;
+          if (d !== null) legDepth = d * 2.4 * legUp;
         }
-        const tx = wx + hipSwayX * legUp + hx * legDepth;
-        // When knees cushion downward, knees push slightly outward/forward while ankles stay planted!
-        const ty = wy + airJumpLiftY + kneeCushionY * (legUp * 0.82 + kneeArc * 0.25);
+        // Subtle natural contrapposto knee follow when hips shift left/right!
+        const tx = wx + hipX * legUp + hx * legDepth;
+        const ty = wy + airJumpLiftY + kneeCushionY * (legUp * 0.84 + kneeArc * 0.22);
         return [tx, ty];
       };
 
       const [liveWaistX, liveWaistY] = evalLowerBody(waistRestX, waistRestY);
-      const torsoRoll = hx * 0.022 + motionRoll * 0.036 - this.expWeights.wink * 0.012;
+      const torsoRoll = hx * 0.018 + motionRoll * 0.036 - hipX * 0.0008;
       const cosT = Math.cos(torsoRoll);
       const sinT = Math.sin(torsoRoll);
 
-      // 2. Upper Torso & Ribcage evaluator (anchored seamlessly to liveWaist!)
+      // 2. Upper Torso & Ribcage Evaluator (seamlessly C^1 continuous with evalLowerBody across pelvis/hips!)
       const evalTorsoPoint = (wx, wy) => {
-        const upW = smoothstep(1060.0, 560.0, wy);
+        const upW = smoothstep(1120.0, 620.0, wy);
         const chestBand = Math.sin(clamp((980.0 - wy) / 430.0, 0, 1) * Math.PI);
 
         const [lx, ly] = evalLowerBody(wx, wy);
@@ -1354,21 +1726,21 @@
           if (aiD !== null) depthChest = lerp(depthChest, aiD, 0.68);
         }
 
-        tx += (hx * 5.6 + hx * 3.2 * depthChest) * upW + ((wx - 864.0) / 220.0) * breath * 2.4 * chestBand;
-        ty += (hy * 2.8 + hy * 1.4 * depthChest - breath * 4.2 + bounceY * 0.45) * upW;
+        tx += (hx * 3.8 + hx * 2.8 * depthChest) * upW + ((wx - 864.0) / 220.0) * breath * 2.4 * chestBand;
+        ty += (hy * 2.6 + hy * 1.3 * depthChest - breath * 4.0 + bounceY * 0.42) * upW;
         return [tx, ty];
       };
 
       // 3. Cervical Neck Joint rides directly on top of moving torso
       const [neckJointX, neckJointY] = evalTorsoPoint(neckRestX, neckRestY);
-      const headRollRad = torsoRoll + hx * 0.045 + motionRoll * 0.072 - this.expWeights.wink * 0.024;
+      const headRollRad = torsoRoll + hx * 0.044 + motionRoll * 0.072;
       const cosH = Math.cos(headRollRad);
       const sinH = Math.sin(headRollRad);
 
       const evalHeadSkeleton = (wx, wy) => {
         const neckArm = clamp((neckRestY - wy) / 195.0, -0.15, 1.85);
-        const leanX = hx * 3.8 * clamp(neckArm, 0, 1.35);
-        const pitchY = hy * 4.0 * clamp(neckArm, 0, 1.35) - breath * 0.9 + bounceY * 0.16 + headpatSquish * 4.2;
+        const leanX = hx * 3.6 * clamp(neckArm, 0, 1.35);
+        const pitchY = hy * 3.9 * clamp(neckArm, 0, 1.35) - breath * 0.9 + bounceY * 0.16 + headpatSquish * 4.2;
         const squishY = headpatSquish * clamp((500.0 - wy) / 330.0, 0, 1) * 6.2;
 
         const rx = wx - neckRestX;
@@ -1383,10 +1755,10 @@
       this._lastHeadShiftX = liveFaceX - 863.0;
       this._lastHeadShiftY = liveFaceY - 420.0;
 
-      // 4. KYS Law 1 Eye-Muscle Contraction (scaled to 1728x2304 face: Left=(796,411), Right=(928,411))
+      // 4. KYS Law 1 Eye-Muscle Contraction
       const closeL = this._effectiveLidClose(true);
       const closeR = this._effectiveLidClose(false);
-      const squeezeBoost = 1.0 + 0.30 * this.expWeights.happy;
+      const squeezeBoost = 1.0 + 0.28 * es.happyL;
 
       const applyKysEyeMuscle = (wx, wy) => {
         if (!this.kysEyeMode) return [0, 0];
@@ -1395,14 +1767,14 @@
         if (closeL > 0.01) {
           const browWL = smoothstep(1.0, 0.08, Math.hypot((wx - 796.0) / 56.0, (wy - 352.0) / 48.0));
           const cheekWL = smoothstep(1.0, 0.10, Math.hypot((wx - 796.0) / 54.0, (wy - 446.0) / 40.0));
-          mdy += (browWL * 3.1 - cheekWL * 2.7) * closeL * squeezeBoost;
-          mdx += browWL * 0.9 * closeL;
+          mdy += (browWL * 2.8 - cheekWL * 2.5) * closeL * squeezeBoost;
+          mdx += browWL * 0.8 * closeL;
         }
         if (closeR > 0.01) {
           const browWR = smoothstep(1.0, 0.08, Math.hypot((wx - 928.0) / 56.0, (wy - 352.0) / 48.0));
           const cheekWR = smoothstep(1.0, 0.10, Math.hypot((wx - 928.0) / 54.0, (wy - 446.0) / 40.0));
-          mdy += (browWR * 3.1 - cheekWR * 2.7) * closeR * squeezeBoost;
-          mdx -= browWR * 0.9 * closeR;
+          mdy += (browWR * 2.8 - cheekWR * 2.5) * closeR * squeezeBoost;
+          mdx -= browWR * 0.8 * closeR;
         }
         return [mdx, mdy];
       };
@@ -1420,28 +1792,94 @@
         const zFront = rawZ * depthScale * neckAttachTaper;
         const [musX, musY] = useMuscle ? applyKysEyeMuscle(wx, wy) : [0, 0];
         const perspX = zFront * hx * 6.4 - nx * Math.abs(hx) * 2.0 * neckAttachTaper + musX;
-        const perspY = zFront * hy * 4.4 - ny * Math.abs(hy) * 1.4 * neckAttachTaper + jawDropWeight * mouthOpen * 4.2 + musY;
+        const perspY = zFront * hy * 4.4 - ny * Math.abs(hy) * 1.4 * neckAttachTaper + jawDropWeight * mouthOpen * 4.0 + musY;
         return evalHeadSkeleton(wx + perspX, wy + perspY);
       };
 
-      const coatSwX = clamp(this.coatSpring.x, -26, 26);
+      const coatSwX = clamp(this.coatSpring.x, -24, 24);
       const coatSwY = clamp(this.coatSpring.y, -14, 14);
-      const skirtSwX = clamp(this.skirtSpring.x, -22, 22);
-      const skirtSwY = clamp(this.skirtSpring.y, -12, 12);
+      // Clamp skirt secondary sway moderately so scalloped lace glides naturally over thighs!
+      const skirtSwX = clamp(this.skirtSpring.x, -15, 15);
+      const skirtSwY = clamp(this.skirtSpring.y, -9, 9);
 
-      // Shoulder joints in live deformed torso coordinates for seamless arm attachment!
+      // Live shoulder joints
       const [shLX, shLY] = evalTorsoPoint(702.0, 608.0);
       const [shRX, shRY] = evalTorsoPoint(1026.0, 608.0);
 
+      // Precompute 100% Rigid Staff & Rigid Flask Euclidean transforms!
+      let staffShoulderAng = torsoRoll * 0.85 + Math.sin(this.staffFloatPhase) * 0.020 - breath * 0.012;
+      let staffRigidWristAdd = Math.cos(this.staffFloatPhase - 0.6) * 0.024;
+      if (this.staffFlourishTimer > 0) {
+        const fp = 1.0 - clamp(this.staffFlourishTimer / this.staffFlourishDur, 0, 1);
+        const gentleBell = Math.sin(fp * Math.PI);
+        // Smooth slow-in/slow-out dignified Live2D lift (~5.5 deg total, zero rubbery whip!)
+        staffShoulderAng -= gentleBell * 0.065;
+        staffRigidWristAdd -= gentleBell * 0.055;
+      }
+      const cStArm = Math.cos(staffShoulderAng);
+      const sStArm = Math.sin(staffShoulderAng);
+      const staffWristRestX = 1335.0;
+      const staffWristRestY = 752.0;
+      const stWdx = staffWristRestX - 1026.0;
+      const stWdy = staffWristRestY - 612.0;
+      const staffWristLiveX = stWdx * cStArm - stWdy * sStArm + shRX;
+      const staffWristLiveY = stWdx * sStArm + stWdy * cStArm + shRY;
+      const staffTotalRigidAng = staffShoulderAng + staffRigidWristAdd;
+      const cStRigid = Math.cos(staffTotalRigidAng);
+      const sStRigid = Math.sin(staffTotalRigidAng);
+
+      // Exact live rainbow crystal orb position under rigid transform
+      this._liveOrbWorld = [
+        (1306.0 - staffWristRestX) * cStRigid - (314.0 - staffWristRestY) * sStRigid + staffWristLiveX,
+        (1306.0 - staffWristRestX) * sStRigid + (314.0 - staffWristRestY) * cStRigid + staffWristLiveY,
+      ];
+
+      // Precompute 100% Rigid Alchemy Flask transform (gentle swirling wrist rotation around (1265, 725)!)
+      const flaskPuffShake = this.flaskPuffTimer > 0 ? Math.sin(this.time * 24.0) * 0.04 * clamp(this.flaskPuffTimer, 0, 1) : 0;
+      const flaskShoulderAng = torsoRoll * 0.85 + Math.sin(this.flaskSwirlPhase * 0.5) * 0.022 - breath * 0.015;
+      const flaskWristSwirl = Math.sin(this.flaskSwirlPhase) * 0.082 + flaskPuffShake;
+      const cFlArm = Math.cos(flaskShoulderAng);
+      const sFlArm = Math.sin(flaskShoulderAng);
+      const flaskWristRestX = 1265.0;
+      const flaskWristRestY = 725.0;
+      const flWdx = flaskWristRestX - 1026.0;
+      const flWdy = flaskWristRestY - 610.0;
+      const flaskWristLiveX = flWdx * cFlArm - flWdy * sFlArm + shRX;
+      const flaskWristLiveY = flWdx * sFlArm + flWdy * cFlArm + shRY;
+      const flaskTotalRigidAng = flaskShoulderAng + flaskWristSwirl;
+      const cFlRigid = Math.cos(flaskTotalRigidAng);
+      const sFlRigid = Math.sin(flaskTotalRigidAng);
+
+      this._liveFlaskBulbWorld = [
+        (1332.0 - flaskWristRestX) * cFlRigid - (698.0 - flaskWristRestY) * sFlRigid + flaskWristLiveX,
+        (1332.0 - flaskWristRestX) * sFlRigid + (698.0 - flaskWristRestY) * cFlRigid + flaskWristLiveY,
+      ];
+      this._liveFlaskMouthWorld = [
+        (1296.0 - flaskWristRestX) * cFlRigid - (556.0 - flaskWristRestY) * sFlRigid + flaskWristLiveX,
+        (1296.0 - flaskWristRestX) * sFlRigid + (556.0 - flaskWristRestY) * cFlRigid + flaskWristLiveY,
+      ];
+
+      const speakingOverride = smoothstep(0.03, 0.14, mouthOpen);
+
       for (const lay of this.drawOrder) {
         const id = lay.meta.id;
-        // Skip vertex deformation & WebGL buffer upload for inactive mode/expression layers!
+        // Skip inactive posture & expression layers for maximum FPS!
         if ((id === "arm_idle_left" || id === "arm_idle_right") && this.modeWeights.idle <= 0.004) continue;
-        if ((id === "arm_staff_left" || id === "arm_staff_right") && this.modeWeights.staff <= 0.004) continue;
+        if ((id === "arm_behind_left" || id === "arm_behind_right") && this.modeWeights.behind <= 0.004) continue;
+        if ((id === "arm_staff_left" || id === "arm_staff_sleeve_right" || id === "prop_alchemy_staff") && this.modeWeights.staff <= 0.004) continue;
+        if ((id === "arm_flask_left" || id === "arm_flask_sleeve_right" || id === "prop_alchemy_flask") && this.modeWeights.flask <= 0.004) continue;
         if (id === "arms_reading_book" && this.modeWeights.book <= 0.004) continue;
         if ((id === "blink_left" || id === "happy_eye_left") && closeL <= 0.01) continue;
         if ((id === "blink_right" || id === "happy_eye_right") && closeR <= 0.01) continue;
+        if ((id === "half_lid_left" || id === "half_lid_right") && es.halfLid <= 0.01) continue;
         if ((id === "mouth_mid" || id === "mouth_open") && mouthOpen <= 0.02) continue;
+        if (id === "mouth_cat" && this.mouthWeights.cat * (1 - speakingOverride) <= 0.005) continue;
+        if (id === "mouth_o" && this.mouthWeights.o * (1 - speakingOverride) <= 0.005) continue;
+        if (id === "mouth_pout" && this.mouthWeights.pout * (1 - speakingOverride) <= 0.005) continue;
+        if ((id === "fx_star_left" || id === "fx_star_right") && es.starEyes <= 0.005) continue;
+        if (id === "fx_blush_lines" && es.blushLines <= 0.005) continue;
+        if (id === "fx_teardrops" && es.teardrops <= 0.005) continue;
+        if (id === "fx_sweat_drop" && es.sweatDrop <= 0.005) continue;
 
         const base = lay.basePositions;
         const dyn = lay.dynPositions;
@@ -1455,15 +1893,15 @@
           }
         } else if (id === "skirt_red" || id === "skirt_cast_shadow") {
           const isShadow = id === "skirt_cast_shadow";
-          const swMul = isShadow ? 0.52 : 1.0;
+          const swMul = isShadow ? 0.48 : 1.0;
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
             const [tx, ty] = evalTorsoPoint(wx, wy);
-            const hemW = Math.pow(clamp((wy - 920.0) / 455.0, 0, 1), 1.45);
-            const flareX = ((wx - 864.0) / 310.0) * (breath * 2.5 + Math.abs(coatSwY) * 0.35) * hemW;
+            const hemW = Math.pow(clamp((wy - 925.0) / 435.0, 0, 1), 1.45);
+            const flareX = ((wx - 864.0) / 310.0) * (breath * 2.2 + Math.abs(coatSwY) * 0.32) * hemW;
             dyn[i] = tx + (skirtSwX * hemW + flareX) * swMul;
-            dyn[i + 1] = ty + skirtSwY * 0.45 * hemW * swMul;
+            dyn[i + 1] = ty + skirtSwY * 0.42 * hemW * swMul;
           }
         } else if (id === "torso_inner") {
           for (let i = 0; i < n; i += 2) {
@@ -1471,8 +1909,7 @@
             const wy = base[i + 1];
             const [txT, tyT] = evalTorsoPoint(wx, wy);
             if (wy < 595.0) {
-              // Continuous Flexible Neck + Burgundy Choker bending zone (0% at collarbone y=590 -> 95% at chin y=495)
-              const radialNeck = smoothstep(105.0, 48.0, Math.abs(wx - 863.0));
+              const radialNeck = smoothstep(115.0, 48.0, Math.abs(wx - 863.0));
               const vertNeck = smoothstep(590.0, 498.0, wy);
               const neckFollow = clamp(radialNeck * vertNeck * 0.95, 0, 0.95);
               const [txH, tyH] = evalHeadSkeleton(wx, wy);
@@ -1503,7 +1940,6 @@
             const wy = base[i + 1];
             let [tx, ty] = evalTorsoPoint(wx, wy);
 
-            // Stand-up teal coat collar follows ~46% of head/neck bend so collar frames neck cleanly
             if (!isBack && !isShadow && wy < 595.0) {
               const colFollow = smoothstep(592.0, 504.0, wy) * smoothstep(180.0, 75.0, Math.abs(wx - 863.0)) * 0.46;
               const [txH, tyH] = evalHeadSkeleton(wx, wy);
@@ -1511,35 +1947,40 @@
               ty = lerp(ty, tyH, colFollow);
             }
 
-            // Lower flared coat skirt & mint-bow pouches billow & sway dynamically below y=760!
             const capeW = Math.pow(clamp((wy - 740.0) / 880.0, 0, 1), 1.45);
             if (isBack) {
-              tx += -coatSwX * 0.45 * capeW + skirtSwX * 0.35 * capeW;
-              ty += coatSwY * 0.3 * capeW;
+              tx += -coatSwX * 0.38 * capeW + skirtSwX * 0.35 * capeW;
+              ty += coatSwY * 0.25 * capeW;
             } else if (isShadow) {
-              tx += coatSwX * 0.55 * capeW;
+              tx += coatSwX * 0.52 * capeW;
             } else {
-              const billowOut = sideSign * (breath * 3.4 + Math.max(0, coatSwY) * 0.65) * capeW;
+              const billowOut = sideSign * (breath * 3.2 + Math.max(0, coatSwY) * 0.6) * capeW;
               tx += coatSwX * capeW + billowOut;
-              ty += coatSwY * 0.5 * capeW;
+              ty += coatSwY * 0.48 * capeW;
             }
             dyn[i] = tx;
             dyn[i + 1] = ty;
           }
-        } else if (id === "arm_idle_left" || id === "arm_idle_right" || id === "arm_staff_left") {
+        } else if (id === "arm_behind_left" || id === "arm_behind_right") {
+          // Tucked behind-back sleeves move naturally with torso & shoulders
+          for (let i = 0; i < n; i += 2) {
+            const [tx, ty] = evalTorsoPoint(base[i], base[i + 1]);
+            dyn[i] = tx;
+            dyn[i + 1] = ty;
+          }
+        } else if (id === "arm_idle_left" || id === "arm_idle_right" || id === "arm_staff_left" || id === "arm_flask_left") {
           const isLeft = id.endsWith("left");
           const pivRestX = isLeft ? 702.0 : 1026.0;
           const pivRestY = 608.0;
           const pivLiveX = isLeft ? shLX : shRX;
           const pivLiveY = isLeft ? shLY : shRY;
-          // Gentle organic breathing arm relaxation + greet wave on right hand!
           const greetWave =
             !isLeft && this.activeMotion && this.activeMotion.name === "greet"
               ? Math.sin(this.activeMotion.t * 11.0) * 0.08
               : 0;
           const armAng =
             torsoRoll * 0.85 +
-            (isLeft ? 1 : -1) * (breath * 0.026 + clamp(coatSwY, -10, 10) * 0.003) +
+            (isLeft ? 1 : -1) * (breath * 0.025 + clamp(coatSwY, -10, 10) * 0.003) +
             greetWave;
           const ca = Math.cos(armAng);
           const sa = Math.sin(armAng);
@@ -1549,59 +1990,37 @@
             dyn[i] = dx * ca - dy * sa + pivLiveX;
             dyn[i + 1] = dx * sa + dy * ca + pivLiveY;
           }
-        } else if (id === "arm_staff_right") {
-          // Raised right arm + Winged Rainbow-Crystal Alchemy Staff with dual Shoulder + Wrist wave articulation!
-          const pivRestX = 1026.0;
-          const pivRestY = 612.0;
-          const flourishBoost = this.staffFlourishTimer > 0 ? 1.0 + 1.85 * clamp(this.staffFlourishTimer, 0, 1) : 1.0;
-          const shoulderWave = Math.sin(this.staffWavePhase) * 0.055 * flourishBoost - breath * 0.022;
-          const wristWhip = Math.cos(this.staffWavePhase - 0.55) * 0.075 * flourishBoost;
-
-          const ang1 = torsoRoll * 0.85 + shoulderWave;
-          const c1 = Math.cos(ang1);
-          const s1 = Math.sin(ang1);
-          const c2 = Math.cos(wristWhip);
-          const s2 = Math.sin(wristWhip);
-
-          const wristRestX = 1352.0;
-          const wristRestY = 736.0;
-          const wdx0 = wristRestX - pivRestX;
-          const wdy0 = wristRestY - pivRestY;
-          const wristLiveX = wdx0 * c1 - wdy0 * s1 + shRX;
-          const wristLiveY = wdx0 * s1 + wdy0 * c1 + shRY;
-
-          // Track exact live position of the staff's rainbow crystal orb (1306, 314) for particle emission!
-          const odx0 = 1306.0 - pivRestX;
-          const ody0 = 314.0 - pivRestY;
-          const oMidX = odx0 * c1 - ody0 * s1 + shRX;
-          const oMidY = odx0 * s1 + ody0 * c1 + shRY;
-          const owx = oMidX - wristLiveX;
-          const owy = oMidY - wristLiveY;
-          this._liveOrbWorld = [owx * c2 - owy * s2 + wristLiveX, owx * s2 + owy * c2 + wristLiveY];
-
+        } else if (id === "arm_staff_sleeve_right") {
           for (let i = 0; i < n; i += 2) {
-            const wx = base[i];
-            const wy = base[i + 1];
-            const dx = wx - pivRestX;
-            const dy = wy - pivRestY;
-            let tx = dx * c1 - dy * s1 + shRX;
-            let ty = dx * s1 + dy * c1 + shRY;
-
-            // Smooth progressive wrist-whip weight along the staff shaft & winged orb (x > 1230)!
-            const staffW = smoothstep(1215.0, 1345.0, wx);
-            if (staffW > 0.001) {
-              const rwx = tx - wristLiveX;
-              const rwy = ty - wristLiveY;
-              const wtx = rwx * c2 - rwy * s2 + wristLiveX;
-              const wty = rwx * s2 + rwy * c2 + wristLiveY;
-              tx = lerp(tx, wtx, staffW);
-              ty = lerp(ty, wty, staffW);
-            }
-            dyn[i] = tx;
-            dyn[i + 1] = ty;
+            const dx = base[i] - 1026.0;
+            const dy = base[i + 1] - 612.0;
+            dyn[i] = dx * cStArm - dy * sStArm + shRX;
+            dyn[i + 1] = dx * sStArm + dy * cStArm + shRY;
+          }
+        } else if (id === "prop_alchemy_staff") {
+          // 100.00% RIGID EUCLIDEAN TRANSFORM around wrist grip (1335, 752) -> ZERO spire/orb/wing warp!
+          for (let i = 0; i < n; i += 2) {
+            const rx = base[i] - staffWristRestX;
+            const ry = base[i + 1] - staffWristRestY;
+            dyn[i] = rx * cStRigid - ry * sStRigid + staffWristLiveX;
+            dyn[i + 1] = rx * sStRigid + ry * cStRigid + staffWristLiveY;
+          }
+        } else if (id === "arm_flask_sleeve_right") {
+          for (let i = 0; i < n; i += 2) {
+            const dx = base[i] - 1026.0;
+            const dy = base[i + 1] - 610.0;
+            dyn[i] = dx * cFlArm - dy * sFlArm + shRX;
+            dyn[i + 1] = dx * sFlArm + dy * cFlArm + shRY;
+          }
+        } else if (id === "prop_alchemy_flask") {
+          // 100.00% RIGID EUCLIDEAN TRANSFORM around wrist (1265, 725) -> glass bulb stays perfectly round while swirling!
+          for (let i = 0; i < n; i += 2) {
+            const rx = base[i] - flaskWristRestX;
+            const ry = base[i + 1] - flaskWristRestY;
+            dyn[i] = rx * cFlRigid - ry * sFlRigid + flaskWristLiveX;
+            dyn[i + 1] = rx * sFlRigid + ry * cFlRigid + flaskWristLiveY;
           }
         } else if (id === "arms_reading_book") {
-          // Bent forearms + open Mysterious Alchemy Recipe Book breathing & tilting gently with chest
           const pageTilt = Math.sin(this.bookReadTimer * 2.1) * 2.2;
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
@@ -1634,14 +2053,11 @@
             const jawW = smoothstep(1.0, 0.1, chinDist);
             let [tx, ty] = transformHeadPoint(wx, wy, 1.0, jawW, true);
 
-            // Soft spring sway on lower cheek hair locks (outside face skin x<758 or x>968, below y=385)
             if (wy > 385.0 && (wx < 758.0 || wx > 968.0)) {
               const lockW = Math.pow(clamp((wy - 385.0) / 150.0, 0, 1), 1.65);
               tx += sideSwX * 0.68 * lockW;
               ty += Math.abs(sideSwX) * 0.12 * lockW;
             }
-
-            // Gentle cloth flutter on outer headscarf wing corners (left wing x<712, right wing x>1012)
             if (wy < 362.0 && (wx < 712.0 || wx > 1012.0)) {
               const wingW =
                 wx < 712.0
@@ -1661,25 +2077,76 @@
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
-            // Strictly 0.0 sway above crown root (y <= 236) so crown hairline never separates!
             const tipW = Math.pow(clamp((wy - 236.0) / 156.0, 0, 1), 1.65);
             const [tx, ty] = transformHeadPoint(wx, wy, isShadow ? 1.04 : 1.15, 0, true);
             dyn[i] = tx + bSwX * tipW + hx * 2.0 * tipW * mul;
             dyn[i + 1] = ty + bSwY * 0.52 * tipW;
           }
-        } else if (id === "iris_left" || id === "iris_right" || id === "highlight_left" || id === "highlight_right") {
-          const isHighlight = id.startsWith("highlight");
-          const gazeMul = isHighlight ? 0.66 : 1.0;
+        } else if (id === "brow_left" || id === "brow_right") {
+          // 4-DOF Independent Eyebrow Deformation (Y, X-Furrow, Angle Tilt, Center Arch)!
+          const isL = id === "brow_left";
+          const pivX = isL ? 796.0 : 930.0;
+          const pivY = 346.0;
+          const dyOff = isL ? es.browYL : es.browYR;
+          const dxOff = isL ? es.browX : -es.browX;
+          // Positive browAng = inner brow down (angry/serious); Negative browAng = outer brow down (八字委屈/害羞)
+          const ang = isL ? es.browAngL : -es.browAngR;
+          const cb = Math.cos(ang);
+          const sb = Math.sin(ang);
+          for (let i = 0; i < n; i += 2) {
+            const wx = base[i];
+            const wy = base[i + 1];
+            const normSpan = clamp((wx - pivX) / 36.0, -1.2, 1.2);
+            const archLift = -es.browArch * Math.max(0, 1.0 - normSpan * normSpan);
+            const rx = wx - pivX;
+            const ry = wy + archLift - pivY;
+            const bx = rx * cb - ry * sb + pivX + dxOff;
+            const by = rx * sb + ry * cb + pivY + dyOff;
+            const [tx, ty] = transformHeadPoint(bx, by, 1.12, 0, true);
+            dyn[i] = tx;
+            dyn[i + 1] = ty;
+          }
+        } else if (
+          id === "iris_left" ||
+          id === "iris_right" ||
+          id === "highlight_left" ||
+          id === "highlight_right" ||
+          id === "fx_star_left" ||
+          id === "fx_star_right"
+        ) {
+          // Real-Time Pupil Scaling (0.72x ~ 1.22x) around each eye's live iris center!
+          const isLeftEye = id.endsWith("left");
+          const isHighlight = id.startsWith("highlight") || id.startsWith("fx_star");
+          const eyeCX = isLeftEye ? 796.0 : 928.0;
+          const eyeCY = 411.0;
+          const gazeMul = id.startsWith("highlight") ? 0.66 : id.startsWith("fx_star") ? 0.82 : 1.0;
           const srcGX = this.kysEyeMode ? (isHighlight ? this.catchlightSpring.x : this.pupilSpring.x) : this.curGazeX;
           const srcGY = this.kysEyeMode ? (isHighlight ? this.catchlightSpring.y : this.pupilSpring.y) : this.curGazeY;
           const bellDropY = this.kysEyeMode ? -5.0 * Math.pow(this.bellRollCharge, 1.35) : 0;
 
+          const sparklePulse = id.startsWith("fx_star") ? 1.0 + Math.sin(this.time * 7.5) * 0.08 : 1.0;
+          const pScale = (isHighlight ? lerp(1.0, livePupilScale, 0.65) : livePupilScale) * sparklePulse;
+          // Add subtle micro-tremor when shocked (shrunk pupils < 0.78)!
+          const shockTremorX = livePupilScale < 0.78 ? Math.sin(this.time * 34.0) * 0.55 : 0;
+          const shockTremorY = livePupilScale < 0.78 ? Math.cos(this.time * 29.0) * 0.45 : 0;
+
           const sparkleX = isHighlight ? Math.sin(this.time * 5.2) * 0.42 : 0;
           const sparkleY = isHighlight ? Math.cos(this.time * 4.4) * 0.42 : 0;
-          const gx = srcGX * 7.8 * gazeMul + sparkleX;
-          const gy = srcGY * 5.2 * gazeMul + bellDropY * gazeMul + sparkleY;
+          const gx = srcGX * 7.8 * gazeMul + sparkleX + shockTremorX;
+          const gy = srcGY * 5.2 * gazeMul + bellDropY * gazeMul + sparkleY + shockTremorY;
+
           for (let i = 0; i < n; i += 2) {
-            const [tx, ty] = transformHeadPoint(base[i] + gx, base[i + 1] + gy, 1.03, 0);
+            const sx = eyeCX + (base[i] - eyeCX) * pScale + gx;
+            const sy = eyeCY + (base[i + 1] - eyeCY) * pScale + gy;
+            const [tx, ty] = transformHeadPoint(sx, sy, 1.03, 0);
+            dyn[i] = tx;
+            dyn[i + 1] = ty;
+          }
+        } else if (id === "half_lid_left" || id === "half_lid_right") {
+          // Analog sliding half-moon upper eyelid: slides smoothly down from -8px (open) -> +2px (full 半月眼)!
+          const slideDownY = lerp(-8.5, 1.5, clamp(es.halfLid, 0, 1));
+          for (let i = 0; i < n; i += 2) {
+            const [tx, ty] = transformHeadPoint(base[i], base[i + 1] + slideDownY, 1.05, 0, true);
             dyn[i] = tx;
             dyn[i + 1] = ty;
           }
@@ -1709,7 +2176,7 @@
             dyn[i + 1] = ty;
           }
         } else if (id === "mouth_closed") {
-          const smileCurve = this.expWeights.happy * 2.2 + this.expWeights.wink * 1.8 - this.expWeights.shy * 1.2;
+          const smileCurve = es.smileCurve;
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
@@ -1718,11 +2185,20 @@
             dyn[i] = tx;
             dyn[i + 1] = ty;
           }
+        } else if (id === "mouth_cat" || id === "mouth_pout" || id === "mouth_o") {
+          const breathPulse = id === "mouth_o" ? 1.0 + Math.sin(this.time * 3.2) * 0.04 : 1.0;
+          for (let i = 0; i < n; i += 2) {
+            const wx = 863.0 + (base[i] - 863.0) * breathPulse;
+            const wy = 475.0 + (base[i + 1] - 475.0) * breathPulse;
+            const [tx, ty] = transformHeadPoint(wx, wy, 1.05, 0.38);
+            dyn[i] = tx;
+            dyn[i + 1] = ty;
+          }
         } else if (id === "mouth_mid") {
           const upperLipY = 470.0;
           const mouthCenterX = 863.0;
-          const scaleY = 0.55 + 0.65 * clamp(mouthOpen / 0.55, 0, 1.2);
-          const scaleX = 0.90 + 0.14 * clamp(mouthOpen, 0, 1);
+          const scaleY = 0.58 + 0.60 * clamp(mouthOpen / 0.55, 0, 1.18);
+          const scaleX = 0.91 + 0.13 * clamp(mouthOpen, 0, 1);
           for (let i = 0; i < n; i += 2) {
             const wx = mouthCenterX + (base[i] - mouthCenterX) * scaleX;
             const wy = upperLipY + (base[i + 1] - upperLipY) * scaleY;
@@ -1733,12 +2209,19 @@
         } else if (id === "mouth_open") {
           const upperLipY = 469.0;
           const mouthCenterX = 863.0;
-          const scaleY = 0.52 + 0.56 * Math.pow(clamp(mouthOpen, 0, 1), 0.85);
-          const scaleX = 0.88 + 0.14 * clamp(mouthOpen, 0, 1) + this.expWeights.happy * 0.04;
+          const scaleY = 0.55 + 0.54 * Math.pow(clamp(mouthOpen, 0, 1), 0.85);
+          const scaleX = 0.90 + 0.13 * clamp(mouthOpen, 0, 1) + es.happyL * 0.04;
           for (let i = 0; i < n; i += 2) {
             const wx = mouthCenterX + (base[i] - mouthCenterX) * scaleX;
             const wy = upperLipY + (base[i + 1] - upperLipY) * scaleY;
-            const [tx, ty] = transformHeadPoint(wx, wy, 1.05, 0.52);
+            const [tx, ty] = transformHeadPoint(wx, wy, 1.05, 0.50);
+            dyn[i] = tx;
+            dyn[i + 1] = ty;
+          }
+        } else if (id === "fx_sweat_drop") {
+          const bobY = Math.sin(this.time * 3.6) * 2.2;
+          for (let i = 0; i < n; i += 2) {
+            const [tx, ty] = transformHeadPoint(base[i], base[i + 1] + bobY, 1.14, 0);
             dyn[i] = tx;
             dyn[i + 1] = ty;
           }
@@ -1756,10 +2239,9 @@
     }
 
     _effectiveLidClose(isLeft) {
-      const w = this.expWeights;
-      const calmClose = w.calm;
-      const happyClose = w.happy + (isLeft ? 0 : w.wink);
-      return clamp(Math.max(this.blinkValue, calmClose, happyClose), 0, 1);
+      const es = this.expState;
+      const happyClose = isLeft ? es.happyL : es.happyR;
+      return clamp(Math.max(this.blinkValue, es.calmLid, happyClose), 0, 1);
     }
 
     // =========================================================================
@@ -1804,14 +2286,14 @@
         gl.uniform4f(this.uniforms.uEyeMaskRect, minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
       }
 
-      const w = this.expWeights;
+      const es = this.expState;
       const mw = this.modeWeights;
       const mouthOpen = this.smoothedMouthOpen;
 
-      const happyL = clamp(w.happy, 0, 1);
-      const happyR = clamp(w.happy + w.wink, 0, 1);
-      const calmL = clamp(Math.max(w.calm, this.blinkValue * (1 - happyL)), 0, 1);
-      const calmR = clamp(Math.max(w.calm * (1 - w.wink), this.blinkValue * (1 - happyR)), 0, 1);
+      const happyL = clamp(es.happyL, 0, 1);
+      const happyR = clamp(es.happyR, 0, 1);
+      const calmL = clamp(Math.max(es.calmLid, this.blinkValue * (1 - happyL)), 0, 1);
+      const calmR = clamp(Math.max(es.calmLid, this.blinkValue * (1 - happyR)), 0, 1);
 
       const blinkCoverL = smoothstep(0.32, 0.72, calmL);
       const blinkCoverR = smoothstep(0.32, 0.72, calmR);
@@ -1820,13 +2302,14 @@
 
       const openVisL = clamp(1.0 - Math.max(blinkCoverL, happyCoverL), 0, 1);
       const openVisR = clamp(1.0 - Math.max(blinkCoverR, happyCoverR), 0, 1);
-      const blushBoost = clamp(w.happy * 0.65 + w.shy * 1.15 + w.wink * 0.45, 0, 1.3);
-      const gazeDownHood = this.kysEyeMode ? clamp(this.pupilSpring.y * 0.36, -0.06, 0.38) : 0;
+      const halfLidOpL = clamp(smoothstep(0.06, 0.45, es.halfLid) * openVisL, 0, 1);
+      const halfLidOpR = clamp(smoothstep(0.06, 0.45, es.halfLid) * openVisR, 0, 1);
+      const gazeDownHood = this.kysEyeMode ? clamp(this.pupilSpring.y * 0.34, -0.06, 0.36) : 0;
 
-      // 3-Stage Mouth Blending: closed (0..0.14) -> mid oval (0.06..0.62) -> cheerful wide open (0.44..1.0)
-      const wMouthClosed = 1.0 - smoothstep(0.04, 0.16, mouthOpen);
+      // Static emotion mouths yield seamlessly to 3-Stage speaking lip-sync whenever mouthOpen > 0.04!
+      const wStaticAll = 1.0 - smoothstep(0.03, 0.15, mouthOpen);
       const wMouthOpen = smoothstep(0.44, 0.68, mouthOpen);
-      const wMouthMid = smoothstep(0.04, 0.16, mouthOpen) * (1.0 - wMouthOpen);
+      const wMouthMid = smoothstep(0.03, 0.15, mouthOpen) * (1.0 - wMouthOpen);
 
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(this.uniforms.uTex, 0);
@@ -1840,27 +2323,46 @@
         let eyeSquash = 0.0;
         let blush = 0.0;
 
-        // Action Mode Arm/Prop Opacities
         if (id === "arm_idle_left" || id === "arm_idle_right") {
           opacity = mw.idle;
-        } else if (id === "arm_staff_left" || id === "arm_staff_right") {
+        } else if (id === "arm_behind_left" || id === "arm_behind_right") {
+          opacity = mw.behind;
+        } else if (id === "arm_staff_left" || id === "arm_staff_sleeve_right" || id === "prop_alchemy_staff") {
           opacity = mw.staff;
+        } else if (id === "arm_flask_left" || id === "arm_flask_sleeve_right" || id === "prop_alchemy_flask") {
+          opacity = mw.flask;
         } else if (id === "arms_reading_book") {
           opacity = mw.book;
         } else if (id === "head_base") {
-          blush = blushBoost;
+          blush = clamp(es.blush, 0, 1.35);
+        } else if (id === "fx_blush_lines") {
+          opacity = clamp(es.blushLines, 0, 1);
         } else if (id === "iris_left" || id === "highlight_left") {
-          opacity = openVisL;
+          opacity = openVisL * (id === "highlight_left" && this.getEffectivePupilScale() < 0.82 ? 0.35 : 1.0);
           useEyeClip = 1;
           eyeSquash = clamp(Math.max(calmL, happyL) + gazeDownHood, 0, 0.95);
         } else if (id === "iris_right" || id === "highlight_right") {
-          opacity = openVisR;
+          opacity = openVisR * (id === "highlight_right" && this.getEffectivePupilScale() < 0.82 ? 0.35 : 1.0);
           useEyeClip = 1;
           eyeSquash = clamp(Math.max(calmR, happyR) + gazeDownHood, 0, 0.95);
+        } else if (id === "fx_star_left") {
+          opacity = openVisL * clamp(es.starEyes, 0, 1);
+          useEyeClip = 1;
+        } else if (id === "fx_star_right") {
+          opacity = openVisR * clamp(es.starEyes, 0, 1);
+          useEyeClip = 1;
         } else if (id === "upper_lash_left") {
-          opacity = openVisL;
+          opacity = openVisL * (1.0 - smoothstep(0.25, 0.78, es.halfLid));
         } else if (id === "upper_lash_right") {
-          opacity = openVisR;
+          opacity = openVisR * (1.0 - smoothstep(0.25, 0.78, es.halfLid));
+        } else if (id === "half_lid_left") {
+          opacity = halfLidOpL;
+        } else if (id === "half_lid_right") {
+          opacity = halfLidOpR;
+        } else if (id === "fx_teardrops") {
+          opacity = clamp(es.teardrops, 0, 1) * Math.min(openVisL, openVisR);
+        } else if (id === "fx_sweat_drop") {
+          opacity = clamp(es.sweatDrop, 0, 1);
         } else if (id === "blink_left") {
           opacity = blinkCoverL * (1 - happyCoverL);
         } else if (id === "blink_right") {
@@ -1870,7 +2372,13 @@
         } else if (id === "happy_eye_right") {
           opacity = happyCoverR;
         } else if (id === "mouth_closed") {
-          opacity = wMouthClosed;
+          opacity = wStaticAll * this.mouthWeights.closed;
+        } else if (id === "mouth_cat") {
+          opacity = wStaticAll * this.mouthWeights.cat;
+        } else if (id === "mouth_o") {
+          opacity = wStaticAll * this.mouthWeights.o;
+        } else if (id === "mouth_pout") {
+          opacity = wStaticAll * this.mouthWeights.pout;
         } else if (id === "mouth_mid") {
           opacity = wMouthMid;
         } else if (id === "mouth_open") {
@@ -1961,25 +2469,25 @@
 
       const lines = [
         {
-          exp: "normal",
+          exp: "thinking",
           mode: "book",
           motion: "nod",
           text: "唔……奶奶留下的配方书上写着，要把星辰粉末和清澈泉水按三比一调合……",
           syllables: [0.35, 0.25, 0, 0.45, 0.55, 0.38, 0.62, 0.42, 0.72, 0.35, 0.58, 0.46, 0, 0.52, 0.78, 0.44, 0.66, 0.48, 0.54, 0.32],
         },
         {
-          exp: "wink",
-          mode: "staff",
-          motion: "wave_staff",
-          text: "看我的炼金手杖！只要轻轻一挥，就能闪现到桌面的另一边去咯！",
-          syllables: [0.76, 0.52, 0.4, 0.85, 0.62, 0.45, 0, 0.58, 0.48, 0.72, 0.92, 0, 0.64, 0.52, 0.88, 0.46, 0.74, 0.55, 0.82, 0.35],
+          exp: "excited",
+          mode: "flask",
+          motion: "swirl_flask",
+          text: "哇！你看瓶子里的药水发光啦！这次的炼金调合一定大成功！",
+          syllables: [0.85, 0.55, 0, 0.62, 0.48, 0.74, 0.52, 0.68, 0.88, 0.44, 0, 0.58, 0.76, 0.52, 0.64, 0.82, 0.46, 0.78, 0.92, 0.35],
         },
         {
-          exp: "happy",
-          mode: "idle",
-          motion: "bounce",
-          text: "嘿嘿，全身都能活动的感觉太棒啦！接下来要在桌面上好好陪着你哦！",
-          syllables: [0.62, 0.55, 0, 0.78, 0.52, 0.86, 0.48, 0.72, 0.65, 0.95, 0.75, 0, 0.62, 0.54, 0.82, 0.48, 0.76, 0.88, 0.64, 0.25],
+          exp: "soft",
+          mode: "behind",
+          motion: "curious_lean",
+          text: "嘿嘿，把双手背在身后凑近看你——今天累不累呀？我一直都在桌面上陪着你哦！",
+          syllables: [0.58, 0.48, 0, 0.65, 0.52, 0.72, 0.45, 0.68, 0.55, 0.82, 0, 0.54, 0.62, 0.76, 0.48, 0.66, 0.52, 0.84, 0.62, 0.25],
         },
       ];
 
@@ -2081,6 +2589,8 @@
     const hudHitZone = document.getElementById("hudHitZone");
     const hudModeLabel = document.getElementById("hudModeLabel");
     const roamSlotBadge = document.getElementById("roamSlotBadge");
+    const pupilValLabel = document.getElementById("pupilValLabel");
+    const sliderPupil = document.getElementById("sliderPupil");
     const speechBubble = document.getElementById("speechBubble");
     const speechText = document.getElementById("speechText");
     const controlPanel = document.getElementById("controlPanel");
@@ -2090,8 +2600,10 @@
     window.sophieAvatar = engine;
 
     const modeLabels = {
-      idle: "常态站立",
-      staff: "挥舞魔法杖",
+      idle: "常态站姿",
+      behind: "双手背后·俏皮前倾",
+      flask: "摇晃发光炼金瓶",
+      staff: "优雅持握魔法杖",
       book: "翻阅配方书",
     };
     const slotLabels = {
@@ -2101,16 +2613,34 @@
     };
 
     const syncModeChips = (mode) => {
-      document.querySelectorAll("#actionModeGroup .chip").forEach((btn) => {
+      document.querySelectorAll("#actionModeGroup .chip[data-mode]").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.mode === mode);
       });
       if (hudModeLabel) hudModeLabel.textContent = `状态：${modeLabels[mode] || mode}`;
     };
 
+    const syncPupilLabel = () => {
+      if (!pupilValLabel) return;
+      if (engine.manualPupilScale !== null) {
+        pupilValLabel.textContent = `${engine.manualPupilScale.toFixed(2)}x (手动)`;
+      } else {
+        const targetS = (EXPRESSION_PRESETS[engine.currentExpression] || EXPRESSION_PRESETS.normal).irisScale;
+        if (sliderPupil) sliderPupil.value = targetS.toFixed(2);
+        pupilValLabel.textContent = `${targetS.toFixed(2)}x (随表情)`;
+      }
+    };
+
+    const syncExpChips = (expName) => {
+      document.querySelectorAll("#expressionGroup .chip").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.exp === expName);
+      });
+      syncPupilLabel();
+    };
+
     const syncBubblePosition = () => {
       const dpr = canvas.width / Math.max(1, canvas.clientWidth);
       const [headScreenX, headScreenY] = engine.worldToScreen(863.0, 220.0);
-      const cssX = clamp(headScreenX / dpr + 55, 18, Math.max(24, window.innerWidth - 360));
+      const cssX = clamp(headScreenX / dpr + 55, 18, Math.max(24, window.innerWidth - 390));
       const cssY = clamp(headScreenY / dpr + 10, 52, Math.max(60, window.innerHeight - 160));
       speechBubble.style.left = `${Math.round(cssX)}px`;
       speechBubble.style.top = `${Math.round(cssY)}px`;
@@ -2118,14 +2648,19 @@
 
     engine.onStateChange = (mode, slot) => {
       syncModeChips(mode);
-      if (roamSlotBadge) roamSlotBadge.textContent = `位置：${slotLabels[String(slot)] || "中央"}`;
+      if (roamSlotBadge) roamSlotBadge.textContent = `位置：${slotLabels[String(slot)] || "桌面中央"}`;
       syncBubblePosition();
     };
 
+    engine.onExpressionChange = (expName) => {
+      syncExpChips(expName);
+    };
+
     try {
-      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=5");
+      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=6");
       engine.start();
       syncBubblePosition();
+      syncPupilLabel();
     } catch (err) {
       console.error(err);
       hudHitZone.textContent = "加载异常：" + err.message;
@@ -2145,23 +2680,18 @@
       syncBubblePosition();
     });
 
-    const syncExpChips = (expName) => {
-      document.querySelectorAll("#expressionGroup .chip").forEach((btn) => {
-        btn.classList.toggle("is-active", btn.dataset.exp === expName);
-      });
-    };
-
     const zoneNames = {
-      headtop: "头顶头巾（点击摸头）",
-      face: "脸庞（点击俏皮眨眼）",
-      pendant: "飞鱼吊坠（点击轻跳）",
-      staff: "炼金魔法杖（点击挥杖星屑）",
-      book: "炼金配方古书（点击领悟新配方）",
+      headtop: "头顶头巾（点击摸头顺毛）",
+      face: "脸庞（点击俏皮猫嘴）",
+      pendant: "飞鱼吊坠（点击换重心）",
+      staff: "刚体炼金法杖（点击轻扬星屑）",
+      flask: "发光炼金烧瓶（点击调合冒烟彩蛋）",
+      book: "炼金配方古书（点击灵感星星眼）",
       hand: "手部袖口（点击招手）",
-      skirt: "红褶裙摆（点击轻跳摆动）",
-      legs: "腿部",
+      skirt: "红褶蕾丝裙摆（点击哼歌轻晃）",
+      legs: "双腿（无缝连续运动链）",
       boots: "炼金短靴（点击闪现换位）",
-      body: "青蓝炼金外套",
+      body: "青蓝炼金外套（点击前倾凑近）",
     };
 
     let bubbleHideTimer = null;
@@ -2218,37 +2748,38 @@
 
       if (hit.zone === "headtop") {
         engine.setExpression("shy");
-        syncExpChips("shy");
         engine.playMotion("headpat");
         showBubble("诶嘿嘿……突然摸头的话，头巾都要歪掉啦！");
       } else if (hit.zone === "face") {
-        engine.setExpression("wink");
-        syncExpChips("wink");
+        engine.setExpression("proud");
         engine.playMotion("tilt");
-        showBubble("怎么啦？难道我脸上又沾到炼金釜的煤灰了吗？");
+        showBubble("哼哼～今天的炼金术士苏菲可是状态满分哦！");
       } else if (hit.zone === "staff") {
         engine.setExpression("happy");
-        syncExpChips("happy");
         engine.triggerStaffFlourish();
-        showBubble("看招——星光闪耀的炼金手杖！");
+        showBubble("轻轻一扬——看，宝珠一点也不会变形，星屑飘出来啦！");
+      } else if (hit.zone === "flask") {
+        engine.triggerFlaskPuff();
+        showBubble("呀啊？！摇太快冒烟了……幸好没炸锅！");
       } else if (hit.zone === "book") {
-        engine.setExpression("happy");
-        syncExpChips("happy");
+        engine.setExpression("excited");
         engine.playMotion("bounce");
-        showBubble("啊！突然想到一个超厉害的新调合配方了！");
+        showBubble("好耶！突然想到一个超厉害的新调合配方了！");
       } else if (hit.zone === "boots") {
         engine.triggerBlinkTeleport();
-        showBubble("咻——用炼金术闪现换个地方站站！");
+        showBubble("咻——用炼金术闪现换个地方陪你！");
+      } else if (hit.zone === "skirt" || hit.zone === "legs") {
+        engine.setExpression("happy");
+        engine.playMotion("humming");
+        showBubble("啦啦啦～裙摆和双腿活动起来完全连成一体咯！");
       } else if (hit.zone === "hand") {
         engine.setExpression("normal");
-        syncExpChips("normal");
         engine.playMotion("greet");
         showBubble("素材袋都整理好啦，今天也要加油哦！");
       } else {
-        engine.setExpression("happy");
-        syncExpChips("happy");
-        engine.playMotion("bounce");
-        showBubble("这身衣服活动起来超轻便的！");
+        engine.setExpression("soft");
+        engine.playMotion("curious_lean");
+        showBubble("凑近看看你……工作别太累了哦！");
       }
     });
 
@@ -2262,13 +2793,14 @@
       (e) => {
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.07 : 0.935;
-        engine.viewScale = clamp(engine.viewScale * factor, 0.18, 1.95);
+        engine.baseViewScale = clamp(engine.baseViewScale * factor, 0.18, 1.95);
+        engine.viewScale = engine.baseViewScale * engine.dynamicZoomMul;
         syncBubblePosition();
       },
       { passive: false }
     );
 
-    // Alchemy Action Mode Chips
+    // 5 Action Posture Chips
     document.getElementById("actionModeGroup").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-mode]");
       if (!btn) return;
@@ -2276,11 +2808,26 @@
       const mode = btn.dataset.mode;
       engine.setActionMode(mode);
       syncModeChips(mode);
-      if (mode === "book") {
+      if (mode === "behind") {
+        engine.setExpression("soft");
+        engine.playMotion("curious_lean");
+        showBubble("嘿嘿，双手背在后面悄悄凑近看你～", 2800);
+      } else if (mode === "flask") {
+        engine.setExpression("excited");
+        showBubble("你看这瓶发光药水，轻轻摇晃会冒微光气泡哦！", 3000);
+      } else if (mode === "book") {
+        engine.setExpression("thinking");
         showBubble("让我翻翻普拉芙妲上面有没有记这个配方……", 3000);
       } else if (mode === "staff") {
-        showBubble("法杖准备就绪！随时可以施展闪现哦！", 2800);
+        engine.setExpression("normal");
+        showBubble("法杖准备就绪！现在整根法杖都是刚体，不会再扯变形啦！", 2800);
       }
+    });
+
+    document.getElementById("btnFlaskPuff").addEventListener("click", () => {
+      engine._ensureAudioCtx();
+      engine.triggerFlaskPuff();
+      showBubble("呀啊？！药水冒小烟了……瞳孔地震！", 2800);
     });
 
     document.getElementById("btnBlinkTeleport").addEventListener("click", () => {
@@ -2296,32 +2843,46 @@
 
     document.getElementById("chkAutoRoam").addEventListener("change", (e) => {
       engine.autoRoam = e.target.checked;
-      engine.autoRoamTimer = 1.6;
+      engine.autoRoamTimer = 1.4;
       if (engine.autoRoam) {
-        showBubble("那我就在桌面上自己溜达看书咯！", 2800);
+        showBubble("那我就在桌面上自己换姿势溜达陪你咯！", 2800);
       }
     });
 
-    // Expression chips
+    // 12 Expression Chips
     document.getElementById("expressionGroup").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-exp]");
       if (!btn) return;
-      const exp = btn.dataset.exp;
-      engine.setExpression(exp);
-      syncExpChips(exp);
+      engine.manualPupilScale = null; // Follow preset pupil scale automatically when clicking expression chip
+      engine.setExpression(btn.dataset.exp);
     });
 
-    // Motion chips
+    // Real-time Pupil Scale Slider + Auto Reset
+    sliderPupil.addEventListener("input", () => {
+      const val = parseFloat(sliderPupil.value);
+      engine.setPupilScale(val);
+      syncPupilLabel();
+    });
+    document.getElementById("btnPupilAuto").addEventListener("click", () => {
+      engine.setPupilScale(null);
+      syncPupilLabel();
+    });
+
+    // Full-Body Micro-Habit Motion Chips
     document.getElementById("motionGroup").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-motion]");
       if (btn) engine.playMotion(btn.dataset.motion);
     });
-    document.getElementById("btnForceBlink").addEventListener("click", () => engine.triggerBlink());
+
+    const chkCloseup = document.getElementById("chkCloseup");
+    const chkLegZoom = document.getElementById("chkLegZoom");
+
     document.getElementById("btnResetCamera").addEventListener("click", () => {
       engine.panUserOffset = [0, 0];
       engine.closeupMode = false;
-      const chkCloseup = document.getElementById("chkCloseup");
+      engine.legZoomMode = false;
       if (chkCloseup) chkCloseup.checked = false;
+      if (chkLegZoom) chkLegZoom.checked = false;
       engine.resize();
       syncBubblePosition();
     });
@@ -2341,7 +2902,7 @@
       if (engine.isDemoSpeaking) {
         engine.stopAudioSpeech();
         btnSpeakDemo.classList.remove("is-speaking");
-        btnSpeakDemo.textContent = "试讲炼金台词（含音色与口型）";
+        btnSpeakDemo.textContent = "试讲炼金台词（多表情+动作）";
         speechBubble.hidden = true;
         syncExpChips("normal");
         return;
@@ -2356,9 +2917,9 @@
         },
         () => {
           btnSpeakDemo.classList.remove("is-speaking");
-          btnSpeakDemo.textContent = "试讲炼金台词（含音色与口型）";
+          btnSpeakDemo.textContent = "试讲炼金台词（多表情+动作）";
           syncExpChips("normal");
-          showBubble("三段口型和全身动作联动测试完毕啦！", 2600);
+          showBubble("无黑边三段口型、扩缩瞳表情与新动作联动测试完毕啦！", 2800);
         }
       );
     });
@@ -2375,13 +2936,13 @@
           (fname) => showBubble(`正在同步音频口型：${fname}`, 0),
           () => {
             btnSpeakDemo.classList.remove("is-speaking");
-            btnSpeakDemo.textContent = "试讲炼金台词（含音色与口型）";
+            btnSpeakDemo.textContent = "试讲炼金台词（多表情+动作）";
             speechBubble.hidden = true;
           }
         );
       } catch (err) {
         btnSpeakDemo.classList.remove("is-speaking");
-        btnSpeakDemo.textContent = "试讲炼金台词（含音色与口型）";
+        btnSpeakDemo.textContent = "试讲炼金台词（多表情+动作）";
         showBubble("音频解码失败：" + err.message, 3500);
       }
       e.target.value = "";
@@ -2404,8 +2965,22 @@
     document.getElementById("chkAutoBlink").addEventListener("change", (e) => {
       engine.autoBlink = e.target.checked;
     });
-    document.getElementById("chkCloseup").addEventListener("change", (e) => {
+    chkCloseup.addEventListener("change", (e) => {
       engine.closeupMode = e.target.checked;
+      if (engine.closeupMode && chkLegZoom) {
+        engine.legZoomMode = false;
+        chkLegZoom.checked = false;
+      }
+      engine.panUserOffset = [0, 0];
+      engine.resize();
+      syncBubblePosition();
+    });
+    chkLegZoom.addEventListener("change", (e) => {
+      engine.legZoomMode = e.target.checked;
+      if (engine.legZoomMode && chkCloseup) {
+        engine.closeupMode = false;
+        chkCloseup.checked = false;
+      }
       engine.panUserOffset = [0, 0];
       engine.resize();
       syncBubblePosition();
