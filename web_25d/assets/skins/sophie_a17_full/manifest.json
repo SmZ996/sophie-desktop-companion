@@ -1,8 +1,8 @@
 {
   "id": "sophie_a17_full",
   "era": "a17_novice",
-  "version": "1A.1",
-  "name": "苏菲·诺伊恩缪勒（初代 A17 经典蓝外套 · 全身 2.5D 精修标杆版）",
+  "version": "1A.2",
+  "name": "苏菲·诺伊恩缪勒（初代 A17 经典蓝外套 · 全身 2.5D 终修标杆版）",
   "mode": "full_body",
   "canvasWidth": 1728,
   "canvasHeight": 2304,
@@ -28,6 +28,14 @@
       1026.0,
       608.0
     ],
+    "irisLeft": [
+      807.5,
+      410.8
+    ],
+    "irisRight": [
+      918.0,
+      410.8
+    ],
     "staffOrb": [
       1306.0,
       314.0
@@ -48,6 +56,10 @@
       1296.0,
       556.0
     ],
+    "greetWrist": [
+      1192.0,
+      706.0
+    ],
     "browLeft": [
       796.0,
       346.0
@@ -59,16 +71,16 @@
   },
   "eyeSockets": {
     "left": {
-      "cx": 796.0,
-      "cy": 411.0,
-      "rx": 34.0,
-      "ry": 30.0
+      "cx": 807.5,
+      "cy": 410.8,
+      "rx": 16.6,
+      "ry": 16.3
     },
     "right": {
-      "cx": 928.0,
-      "cy": 411.0,
-      "rx": 34.0,
-      "ry": 30.0
+      "cx": 918.0,
+      "cy": 410.8,
+      "rx": 16.6,
+      "ry": 16.3
     }
   },
   "mouth": {
@@ -80,9 +92,9 @@
     {
       "id": "coat_back_hem",
       "file": "assets/skins/sophie_a17_full/layers/coat_back_hem.png",
-      "x": 620,
+      "x": 358,
       "y": 1140,
-      "w": 654,
+      "w": 1007,
       "h": 327,
       "zIndex": 5,
       "group": "coat_back",
@@ -178,8 +190,8 @@
       "file": "assets/skins/sophie_a17_full/layers/arm_idle_left.png",
       "x": 315,
       "y": 574,
-      "w": 423,
-      "h": 644,
+      "w": 437,
+      "h": 708,
       "zIndex": 22,
       "group": "arm_l",
       "pivotX": 702.0,
@@ -191,8 +203,8 @@
       "file": "assets/skins/sophie_a17_full/layers/arm_behind_left.png",
       "x": 631,
       "y": 571,
-      "w": 107,
-      "h": 358,
+      "w": 121,
+      "h": 423,
       "zIndex": 22,
       "group": "arm_l_behind",
       "pivotX": 702.0,
@@ -200,12 +212,38 @@
       "actionMode": "behind"
     },
     {
+      "id": "arm_akimbo_upper_left",
+      "file": "assets/skins/sophie_a17_full/layers/arm_akimbo_upper_left.png",
+      "x": 492,
+      "y": 568,
+      "w": 260,
+      "h": 316,
+      "zIndex": 22,
+      "group": "arm_l_akimbo",
+      "pivotX": 702.0,
+      "pivotY": 608.0,
+      "actionMode": "akimbo"
+    },
+    {
+      "id": "arm_greet_left",
+      "file": "assets/skins/sophie_a17_full/layers/arm_greet_left.png",
+      "x": 315,
+      "y": 571,
+      "w": 437,
+      "h": 711,
+      "zIndex": 22,
+      "group": "arm_l_greet",
+      "pivotX": 702.0,
+      "pivotY": 608.0,
+      "actionMode": "greet"
+    },
+    {
       "id": "arm_staff_left",
       "file": "assets/skins/sophie_a17_full/layers/arm_staff_left.png",
       "x": 315,
       "y": 572,
-      "w": 423,
-      "h": 646,
+      "w": 437,
+      "h": 710,
       "zIndex": 22,
       "group": "arm_l_staff",
       "pivotX": 702.0,
@@ -217,7 +255,7 @@
       "file": "assets/skins/sophie_a17_full/layers/arm_flask_left.png",
       "x": 409,
       "y": 573,
-      "w": 329,
+      "w": 343,
       "h": 709,
       "zIndex": 22,
       "group": "arm_l_flask",
@@ -228,10 +266,10 @@
     {
       "id": "arm_idle_right",
       "file": "assets/skins/sophie_a17_full/layers/arm_idle_right.png",
-      "x": 991,
-      "y": 573,
-      "w": 421,
-      "h": 645,
+      "x": 977,
+      "y": 575,
+      "w": 435,
+      "h": 701,
       "zIndex": 23,
       "group": "arm_r",
       "pivotX": 1026.0,
@@ -241,10 +279,10 @@
     {
       "id": "arm_behind_right",
       "file": "assets/skins/sophie_a17_full/layers/arm_behind_right.png",
-      "x": 991,
+      "x": 977,
       "y": 571,
-      "w": 105,
-      "h": 358,
+      "w": 119,
+      "h": 423,
       "zIndex": 23,
       "group": "arm_r_behind",
       "pivotX": 1026.0,
@@ -252,11 +290,39 @@
       "actionMode": "behind"
     },
     {
+      "id": "arm_akimbo_upper_right",
+      "file": "assets/skins/sophie_a17_full/layers/arm_akimbo_upper_right.png",
+      "x": 977,
+      "y": 568,
+      "w": 257,
+      "h": 316,
+      "zIndex": 23,
+      "group": "arm_r_akimbo",
+      "pivotX": 1026.0,
+      "pivotY": 608.0,
+      "actionMode": "akimbo"
+    },
+    {
+      "id": "arm_greet_sleeve_right",
+      "file": "assets/skins/sophie_a17_full/layers/arm_greet_sleeve_right.png",
+      "x": 977,
+      "y": 569,
+      "w": 313,
+      "h": 414,
+      "zIndex": 23,
+      "group": "arm_r_greet",
+      "pivotX": 1026.0,
+      "pivotY": 610.0,
+      "actionMode": "greet",
+      "wristX": 1192.0,
+      "wristY": 706.0
+    },
+    {
       "id": "arm_staff_sleeve_right",
       "file": "assets/skins/sophie_a17_full/layers/arm_staff_sleeve_right.png",
-      "x": 991,
+      "x": 977,
       "y": 66,
-      "w": 545,
+      "w": 559,
       "h": 1733,
       "zIndex": 23,
       "group": "arm_r_staff",
@@ -269,9 +335,9 @@
     {
       "id": "arm_flask_sleeve_right",
       "file": "assets/skins/sophie_a17_full/layers/arm_flask_sleeve_right.png",
-      "x": 991,
+      "x": 977,
       "y": 504,
-      "w": 427,
+      "w": 441,
       "h": 433,
       "zIndex": 23,
       "group": "arm_r_flask",
@@ -287,7 +353,7 @@
       "x": 349,
       "y": 487,
       "w": 486,
-      "h": 1162,
+      "h": 1167,
       "zIndex": 25,
       "group": "coat_l",
       "pivotX": 755.0,
@@ -299,11 +365,40 @@
       "x": 894,
       "y": 487,
       "w": 483,
-      "h": 1162,
+      "h": 1167,
       "zIndex": 26,
       "group": "coat_r",
       "pivotX": 973.0,
       "pivotY": 585.0
+    },
+    {
+      "id": "arm_akimbo_forearm_left",
+      "file": "assets/skins/sophie_a17_full/layers/arm_akimbo_forearm_left.png",
+      "x": 471,
+      "y": 717,
+      "w": 314,
+      "h": 320,
+      "zIndex": 27,
+      "group": "arm_l_akimbo_front",
+      "pivotX": 680.0,
+      "pivotY": 910.0,
+      "actionMode": "akimbo"
+    },
+    {
+      "id": "arm_greet_hand_right",
+      "file": "assets/skins/sophie_a17_full/layers/arm_greet_hand_right.png",
+      "x": 1122,
+      "y": 467,
+      "w": 193,
+      "h": 283,
+      "zIndex": 27,
+      "group": "hand_r_greet",
+      "pivotX": 1192.0,
+      "pivotY": 706.0,
+      "actionMode": "greet",
+      "rigid": true,
+      "wristX": 1192.0,
+      "wristY": 706.0
     },
     {
       "id": "prop_alchemy_staff",
@@ -344,6 +439,32 @@
       "wristY": 725.0
     },
     {
+      "id": "arm_akimbo_forearm_right",
+      "file": "assets/skins/sophie_a17_full/layers/arm_akimbo_forearm_right.png",
+      "x": 944,
+      "y": 717,
+      "w": 312,
+      "h": 320,
+      "zIndex": 28,
+      "group": "arm_r_akimbo_front",
+      "pivotX": 1048.0,
+      "pivotY": 910.0,
+      "actionMode": "akimbo"
+    },
+    {
+      "id": "arm_greet_cuff_lip",
+      "file": "assets/skins/sophie_a17_full/layers/arm_greet_cuff_lip.png",
+      "x": 1100,
+      "y": 668,
+      "w": 154,
+      "h": 159,
+      "zIndex": 28,
+      "group": "cuff_r_greet",
+      "pivotX": 1026.0,
+      "pivotY": 610.0,
+      "actionMode": "greet"
+    },
+    {
       "id": "arms_reading_book",
       "file": "assets/skins/sophie_a17_full/layers/arms_reading_book.png",
       "x": 552,
@@ -371,98 +492,98 @@
     {
       "id": "eye_clip_mask",
       "file": "assets/skins/sophie_a17_full/layers/eye_clip_mask.png",
-      "x": 771,
-      "y": 389,
-      "w": 186,
-      "h": 45,
+      "x": 768,
+      "y": 388,
+      "w": 192,
+      "h": 48,
       "zIndex": 31,
       "group": "mask",
       "pivotX": 863.0,
-      "pivotY": 411.0
+      "pivotY": 410.0
     },
     {
       "id": "fx_blush_lines",
       "file": "assets/skins/sophie_a17_full/layers/fx_blush_lines.png",
-      "x": 748,
-      "y": 422,
-      "w": 229,
-      "h": 55,
+      "x": 764,
+      "y": 430,
+      "w": 199,
+      "h": 34,
       "zIndex": 33,
       "group": "fx_blush",
       "pivotX": 863.0,
-      "pivotY": 448.0
+      "pivotY": 447.0
     },
     {
       "id": "iris_left",
       "file": "assets/skins/sophie_a17_full/layers/iris_left.png",
-      "x": 757,
-      "y": 384,
-      "w": 82,
-      "h": 66,
+      "x": 785,
+      "y": 390,
+      "w": 46,
+      "h": 44,
       "zIndex": 34,
       "group": "iris_l",
-      "pivotX": 796.0,
-      "pivotY": 411.0
+      "pivotX": 807.5,
+      "pivotY": 410.8
     },
     {
       "id": "iris_right",
       "file": "assets/skins/sophie_a17_full/layers/iris_right.png",
-      "x": 886,
-      "y": 384,
-      "w": 84,
-      "h": 66,
+      "x": 896,
+      "y": 390,
+      "w": 45,
+      "h": 44,
       "zIndex": 35,
       "group": "iris_r",
-      "pivotX": 928.0,
-      "pivotY": 411.0
+      "pivotX": 918.0,
+      "pivotY": 410.8
     },
     {
       "id": "highlight_left",
       "file": "assets/skins/sophie_a17_full/layers/highlight_left.png",
-      "x": 774,
-      "y": 386,
-      "w": 27,
-      "h": 42,
+      "x": 789,
+      "y": 394,
+      "w": 35,
+      "h": 33,
       "zIndex": 36,
       "group": "hl_l",
-      "pivotX": 786.9,
-      "pivotY": 413.4
+      "pivotX": 799.9,
+      "pivotY": 404.0
     },
     {
       "id": "highlight_right",
       "file": "assets/skins/sophie_a17_full/layers/highlight_right.png",
-      "x": 893,
-      "y": 387,
-      "w": 60,
-      "h": 41,
+      "x": 899,
+      "y": 394,
+      "w": 35,
+      "h": 33,
       "zIndex": 37,
       "group": "hl_r",
-      "pivotX": 930.0,
-      "pivotY": 412.3
+      "pivotX": 910.4,
+      "pivotY": 404.0
     },
     {
       "id": "fx_star_left",
       "file": "assets/skins/sophie_a17_full/layers/fx_star_left.png",
-      "x": 767,
-      "y": 384,
-      "w": 63,
-      "h": 48,
+      "x": 792,
+      "y": 397,
+      "w": 33,
+      "h": 31,
       "zIndex": 38,
       "group": "fx_star",
-      "pivotX": 796.0,
-      "pivotY": 412.0
+      "pivotX": 807.5,
+      "pivotY": 410.8
     },
     {
       "id": "fx_star_right",
       "file": "assets/skins/sophie_a17_full/layers/fx_star_right.png",
-      "x": 894,
-      "y": 384,
-      "w": 69,
-      "h": 51,
+      "x": 903,
+      "y": 394,
+      "w": 33,
+      "h": 37,
       "zIndex": 39,
       "group": "fx_star",
-      "pivotX": 928.0,
-      "pivotY": 412.0
+      "pivotX": 918.0,
+      "pivotY": 410.8
     },
     {
       "id": "upper_lash_left",

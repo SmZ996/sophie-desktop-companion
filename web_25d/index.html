@@ -7,8 +7,8 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:;"
   />
-  <title>苏菲 A17 全身 2.5D 标杆沙盒 · 五维表情与炼金动作 (Stage 1A.1)</title>
-  <link rel="stylesheet" href="style.css?v=6" />
+  <title>苏菲 A17 全身 2.5D 终修标杆沙盒 · 模块化动作与对称晶透双瞳 (Stage 1A.2)</title>
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body data-bg="night">
   <main class="stage-wrap" id="stageWrap">
@@ -41,31 +41,32 @@
       <header class="panel-header">
         <div>
           <h1 class="panel-title">苏菲 A17 · 全身 2.5D 标杆版</h1>
-          <p class="panel-sub">Stage 1A.1 · 无缝全身运动链 · 刚体道具 · 五维12表情</p>
+          <p class="panel-sub">Stage 1A.2 · 模块化6姿态+竖手招手 · 对称双瞳 · 五维12表情</p>
         </div>
       </header>
 
       <section class="panel-section alchemy-box">
         <div class="section-head">
-          <h2>5 大姿态 &amp; 炼金闪现巡游</h2>
+          <h2>6 大常驻姿态 &amp; 炼金闪现巡游</h2>
           <span class="val-badge" id="roamSlotBadge">位置：桌面中央</span>
         </div>
         <div class="chip-grid" id="actionModeGroup" role="group" aria-label="身体姿态切换">
           <button type="button" class="chip is-active" data-mode="idle">常态站姿</button>
+          <button type="button" class="chip" data-mode="akimbo">双手叉腰·元气</button>
           <button type="button" class="chip" data-mode="behind">双手背后·前倾</button>
           <button type="button" class="chip" data-mode="flask">摇晃炼金烧瓶</button>
           <button type="button" class="chip" data-mode="staff">优雅持魔法杖</button>
           <button type="button" class="chip" data-mode="book">翻看配方书</button>
-          <button type="button" class="chip chip-accent" id="btnFlaskPuff">药水冒烟彩蛋</button>
         </div>
         <div class="btn-row btn-row-equal">
           <button type="button" class="btn-primary" id="btnBlinkTeleport">✦ 挥杖炼金闪现横移</button>
+          <button type="button" class="btn-secondary" id="btnFlaskPuff">药水冒烟彩蛋</button>
           <button type="button" class="btn-secondary" id="btnWaveFlourish">轻扬法杖星屑</button>
         </div>
         <div class="toggle-row">
-          <label class="check-label" title="开启后苏菲会自主交替：背手俏皮看你、摇晃发光烧瓶、翻看配方书并在左/中/右位置间炼金闪现溜达">
+          <label class="check-label" title="开启后苏菲会自主交替：双手叉腰、背手看你、摇晃烧瓶、翻看配方书并在左/中/右位置间炼金闪现溜达">
             <input type="checkbox" id="chkAutoRoam" />
-            <span>桌面自主活动预演（5姿态 + 闪现巡游）</span>
+            <span>桌面自主活动预演（6姿态 + 闪现巡游）</span>
           </label>
         </div>
       </section>
@@ -110,7 +111,7 @@
           <button type="button" class="chip chip-action" data-motion="bounce">屈膝轻跳</button>
           <button type="button" class="chip chip-action" data-motion="sigh">轻叹气垂肩</button>
           <button type="button" class="chip chip-action" data-motion="startle">惊跳小垫步</button>
-          <button type="button" class="chip chip-action" data-motion="greet">招手点头</button>
+          <button type="button" class="chip chip-action" data-motion="greet">竖手招手点头</button>
           <button type="button" class="chip chip-action" data-motion="headpat">摸头顺毛</button>
           <button type="button" class="chip chip-action" id="btnResetCamera">重置镜头</button>
         </div>
@@ -202,6 +203,6 @@
     </aside>
   </main>
 
-  <script src="sophie25d.js?v=6"></script>
+  <script src="sophie25d.js?v=7"></script>
 </body>
 </html>

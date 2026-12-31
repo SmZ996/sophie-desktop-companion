@@ -21,6 +21,11 @@ FULL_W, FULL_H = 1728, 2304
 HEAD_BOX = (532, 110, 1196, 774)  # 664x664 box on 1728x2304 canvas
 BG_COLOR = np.array([225.0, 230.0, 236.0], dtype=np.float32)
 
+# True measured iris centers & radii on 1728x2304 canvas (Stage 1A.2 verified)
+IRIS_LEFT_CX, IRIS_LEFT_CY = 807.5, 410.8
+IRIS_RIGHT_CX, IRIS_RIGHT_CY = 918.0, 410.8
+IRIS_RX, IRIS_RY = 16.6, 16.3
+
 
 def fill_transparent_rgb_nearest(rgb: np.ndarray, alpha_f: np.ndarray) -> np.ndarray:
     """Replace hidden RGB under transparent pixels with nearest valid opaque pixel RGB."""
@@ -72,7 +77,12 @@ def unpremultiply_against_bg(fg_rgb: np.ndarray, bg_rgb: np.ndarray, min_diff=10
     return np.clip(out_rgb, 0, 255).astype(np.uint8), alpha
 
 
-def extract_clean_fg(rgb: np.ndarray, punch_hair_holes=True, punch_staff_holes=False):
+def extract_clean_fg(
+    rgb: np.ndarray,
+    punch_hair_holes=True,
+    punch_staff_holes=False,
+    punch_elbow_holes=False,
+):
     """
     Extract clean halo-free foreground RGBA from flat #E2E6EC background:
     1. Border-connected flood background detection + enclosed cool-gray background pockets.
@@ -114,8 +124,19 @@ def extract_clean_fg(rgb: np.ndarray, punch_hair_holes=True, punch_staff_holes=F
         is_bg = is_bg | hair_pocket
 
     if punch_staff_holes:
-        staff_pocket = (xx >= 1255) & (xx <= 1385) & (yy >= 448) & (yy <= 695) & (dist < 8.5) & (cool_bias > 7.5)
+        staff_pocket = (xx >= 1030) & (xx <= 1385) & (yy >= 448) & (yy <= 820) & (dist < 10.5) & (cool_bias > 6.5)
         is_bg = is_bg | staff_pocket
+
+    if punch_elbow_holes:
+        # Punch enclosed #E2E6EC background triangles formed by bent elbows (akimbo < > or raised wave arm!)
+        elbow_pocket = (
+            (yy >= 560)
+            & (yy <= 940)
+            & (((xx >= 520) & (xx <= 745)) | ((xx >= 983) & (xx <= 1220)))
+            & (dist < 14.5)
+            & (cool_bias > 4.5)
+        )
+        is_bg = is_bg | elbow_pocket
 
     bg_dil2 = cv2.dilate(is_bg.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
     rim_zone = bg_dil2 & (~is_bg)
@@ -216,7 +237,6 @@ def keep_single_closest_cc(mask_u8: np.ndarray, target_cx: float, target_cy: flo
             continue
         cx, cy = centroids[i]
         dist = np.hypot(cx - target_cx, cy - target_cy)
-        # Strongly favor proximity to true mouth center and substantial area
         score = dist - min(area, 600) * 0.015
         if dist < 24.0 and score < best_score:
             best_score = score
@@ -228,7 +248,7 @@ def keep_single_closest_cc(mask_u8: np.ndarray, target_cx: float, target_cy: flo
 
 
 def main():
-    print("1. Loading & ECC-aligning full-body variants (Stage 1A.1 Benchmark)...")
+    print("1. Loading & ECC-aligning full-body variants (Stage 1A.2 Final Benchmark)...")
     raw_864 = np.array(Image.open(os.path.join(SRC_DIR, "00_raw_master.jpg")).convert("RGB"))
     h0, w0 = raw_864.shape[:2]
     body_inv_mask = np.zeros((h0, w0), dtype=np.uint8)
@@ -248,6 +268,8 @@ def main():
     book_2x = load_aligned_2x("02_action_book.jpg")
     flask_2x = load_aligned_2x("02_action_flask.jpg")
     behind_2x = load_aligned_2x("02_action_behind.jpg")
+    greet_2x = load_aligned_2x("02_action_greet.jpg")
+    akimbo_2x = load_aligned_2x("02_action_akimbo.jpg")
 
     print("2. Loading & ECC-aligning 4K 1024x1024 head & expression patches...")
     hcrop_ref = np.array(Image.open(os.path.join(SRC_DIR, "01_head_crop_for_4k.png")).convert("RGB"))
@@ -312,8 +334,10 @@ def main():
     peel2_rgb, peel2_a = extract_clean_fg(peel2_2x, punch_hair_holes=True)
     staff_rgb, staff_a = extract_clean_fg(staff_2x, punch_hair_holes=True, punch_staff_holes=True)
     book_rgb, book_a = extract_clean_fg(book_2x, punch_hair_holes=True)
-    flask_rgb, flask_a = extract_clean_fg(flask_2x, punch_hair_holes=True)
+    flask_rgb, flask_a = extract_clean_fg(flask_2x, punch_hair_holes=True, punch_staff_holes=True)
     behind_rgb, behind_a = extract_clean_fg(behind_2x, punch_hair_holes=True)
+    greet_rgb, greet_a = extract_clean_fg(greet_2x, punch_hair_holes=True, punch_staff_holes=True, punch_elbow_holes=True)
+    akimbo_rgb, akimbo_a = extract_clean_fg(akimbo_2x, punch_hair_holes=True, punch_elbow_holes=True)
 
     occl_rgb = fill_transparent_rgb_nearest(occl_full_raw, base_a)
     blink_rgb = fill_transparent_rgb_nearest(blink_full_raw, base_a)
@@ -446,21 +470,15 @@ def main():
     p1_g = peel1_rgb[:, :, 1].astype(np.float32)
     p1_b = peel1_rgb[:, :, 2].astype(np.float32)
 
-    # Benchmark Guardrail: On Peel 1 below y=1335, pink shaded thigh skin has R-G > 36 and G-B < 8.5 and R > 205,
-    # whereas the cream-gold lower pleated frill has warm yellow-cream tint (G-B >= 10) + dark-brown scalloped bottom hem!
     true_pink_thigh = (yy >= 1335) & (peel1_a > 0.3) & ((p1_r - p1_g) > 36.0) & ((p1_g - p1_b) < 8.5) & (p1_r > 205.0)
-    # Expand horizontally by 13px (height=1 so we NEVER encroach upward into the frill hem!) to cover the 3px vertical dark thigh outlines!
     thigh_horiz = cv2.dilate(true_pink_thigh.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_RECT, (27, 1)), iterations=1) > 0
-    # Propagate downward along each column: once thigh skin starts at y0(x), every pixel >= y0(x) in that column is strictly thigh, NOT skirt!
     thigh_below = np.maximum.accumulate(thigh_horiz.astype(np.uint8), axis=0) > 0
 
     skirt_raw = (peel1_a > 0.25) & (yy >= 895) & (yy <= 1372) & (~thigh_below)
     skirt_u8 = cv2.morphologyEx(skirt_raw.astype(np.uint8) * 255, cv2.MORPH_OPEN, kernel3)
     skirt_a = keep_largest_cc(skirt_u8.astype(np.float32) / 255.0, min_area=4000) * peel1_a
-    # Also ensure zero bleed onto thigh_below after 1px blur
     skirt_a *= cv2.GaussianBlur((~thigh_below).astype(np.float32), (3, 3), 0.55)
 
-    # Assert 0 pink thigh skin pixels remain inside skirt_red!
     leaked_thigh_px = int(((skirt_a > 0.2) & true_pink_thigh).sum())
     print(f"  [QA] skirt_red leaked pink thigh pixels: {leaked_thigh_px} (must be 0)")
     assert leaked_thigh_px == 0, f"Found {leaked_thigh_px} thigh pixels in skirt_red!"
@@ -475,7 +493,6 @@ def main():
         )
     )
 
-    # Soft dynamic semi-transparent cast shadow of scalloped skirt hem onto continuous Peel 2 thighs (z=14)
     M_drop = np.float32([[1, 0, 0], [0, 1, 20]])
     shifted_skirt = cv2.warpAffine(skirt_a, M_drop, (FULL_W, FULL_H))
     thigh_shadow_a = cv2.GaussianBlur(shifted_skirt, (25, 25), 7.5) * legs_a * (1.0 - skirt_a * 0.92) * 0.21
@@ -576,10 +593,11 @@ def main():
     )
 
     # =========================================================================
-    # LAYER 6: UNBROKEN NOTCH-FREE COAT PANELS + 5 ACTION POSTURES + RIGID PROPS
+    # LAYER 6: STEP-FREE A-LINE COAT PANELS + 6 POSTURES + TRANSIENT GREET WAVE
     # =========================================================================
-    # Use 02_action_behind.jpg below y=915 for coat_front_left/right so the outer flared coat edges have ZERO y=1190 sleeve-cut notch!
-    behind_lower_blend = np.clip((yy - 880.0) / 45.0, 0.0, 1.0)
+    # Stage 1A.2 Guardrail 6: Blend 02_action_behind.jpg ONLY below y=1045..1085 (well BELOW behind-back upper sleeves y<=1005!)
+    # AND constrain outer edges strictly to the continuous smooth A-line coat silhouette!
+    behind_lower_blend = np.clip((yy - 1045.0) / 40.0, 0.0, 1.0)
     coat_src_rgb = np.clip(
         base_rgb.astype(np.float32) * (1.0 - behind_lower_blend[:, :, None])
         + behind_rgb.astype(np.float32) * behind_lower_blend[:, :, None],
@@ -587,26 +605,13 @@ def main():
         255,
     ).astype(np.uint8)
 
-    left_arm_upper_cut = poly_mask(
-        (FULL_H, FULL_W),
-        [(280, 560), (696, 578), (704, 650), (698, 760), (691, 855), (668, 920), (280, 920)],
-        feather=1.0,
-    )
-    right_arm_upper_cut = poly_mask(
-        (FULL_H, FULL_W),
-        [(1032, 578), (1448, 560), (1448, 920), (1060, 920), (1035, 855), (1028, 760), (1024, 650)],
-        feather=1.0,
-    )
-    coat_src_a = base_a * (1.0 - behind_lower_blend) * (1.0 - np.clip(left_arm_upper_cut + right_arm_upper_cut, 0.0, 1.0)) + behind_a * behind_lower_blend
-
-    # Only trim coat strictly inside torso_inner's neck width (x=828..898, y<506) so collar & inner hair meet neck with ZERO gap!
-    chin_only_trim = ((xx >= 828) & (xx <= 898) & (yy < 506)).astype(np.float32)
-    coat_armless_a = coat_src_a * (1.0 - chin_only_trim) * ((yy >= 492) & (yy <= 1648)).astype(np.float32)
-
-    coat_front_left_inner = poly_mask(
+    # Exact smooth A-line outer coat boundary passing cleanly through the natural armpit-waist gap in master_fused:
+    # Left outer edge: (696,578)->(706,650)->(710,770)->(699,860)->(682,905)->(666,945)->(650,985)->(632,1025)->(572,1120)->(340,1520)
+    coat_front_left_poly = poly_mask(
         (FULL_H, FULL_W),
         [
-            (340, 495),
+            (696, 578),
+            (710, 520),
             (826, 495),
             (824, 540),
             (772, 595),
@@ -615,18 +620,39 @@ def main():
             (716, 1060),
             (672, 1280),
             (638, 1470),
-            (620, 1640),
-            (340, 1640),
+            (620, 1645),
+            (340, 1645),
+            (340, 1440),
+            (554, 1135),
+            (614, 1055),
+            (632, 1022),
+            (650, 985),
+            (667, 945),
+            (683, 902),
+            (698, 858),
+            (710, 775),
+            (706, 650),
         ],
         feather=1.2,
     )
-    coat_front_right_inner = poly_mask(
+    coat_front_right_poly = poly_mask(
         (FULL_H, FULL_W),
         [
             (902, 495),
-            (1390, 495),
-            (1390, 1640),
-            (1108, 1640),
+            (1018, 520),
+            (1032, 578),
+            (1022, 650),
+            (1018, 775),
+            (1030, 858),
+            (1045, 902),
+            (1061, 945),
+            (1078, 985),
+            (1096, 1022),
+            (1114, 1055),
+            (1174, 1135),
+            (1388, 1440),
+            (1388, 1645),
+            (1108, 1645),
             (1090, 1470),
             (1056, 1280),
             (1012, 1060),
@@ -638,41 +664,77 @@ def main():
         feather=1.2,
     )
 
-    cfl_a = keep_largest_cc(coat_armless_a * coat_front_left_inner)
-    cfr_a = keep_largest_cc(coat_armless_a * coat_front_right_inner)
+    coat_raw_a = base_a * (1.0 - behind_lower_blend) + behind_a * behind_lower_blend
+    chin_only_trim = ((xx >= 828) & (xx <= 898) & (yy < 506)).astype(np.float32)
+    coat_armless_a = coat_raw_a * (1.0 - chin_only_trim) * ((yy >= 492) & (yy <= 1648)).astype(np.float32)
+
+    cfl_a = keep_largest_cc(coat_armless_a * coat_front_left_poly)
+    cfr_a = keep_largest_cc(coat_armless_a * coat_front_right_poly)
+
+    # Automated QA Assertion: Coat waist/underarm outer silhouette from y=855..1150 MUST be smooth with ZERO 39px waist step!
+    cfl_x_mins = []
+    for y_chk in range(855, 1151):
+        xs_c = np.where(cfl_a[y_chk] > 0.25)[0]
+        cfl_x_mins.append(int(xs_c.min()))
+    max_coat_jump = int(np.max(np.abs(np.diff(cfl_x_mins))))
+    print(f"  [QA] coat_front_left max row-to-row waist outer edge step (y=855..1150): {max_coat_jump}px (must be <= 3px, was 39px)")
+    assert max_coat_jump <= 3, f"Coat outer edge jump too large: {max_coat_jump}px!"
+
     coat_panels_union = np.clip(cfl_a + cfr_a, 0.0, 1.0)
-    # Dilate coat panel mask slightly below y=910 to carve exact notch-free arm masks against the true coat outer silhouette!
-    true_coat_body_below_900 = cv2.GaussianBlur(
-        (cv2.dilate(((coat_panels_union > 0.35) & (yy > 900)).astype(np.uint8) * 255, kernel3, iterations=1) > 0).astype(np.float32),
+    # Only subtract true lower coat body below y=985 (where idle cuffs cross behind/beside lower flared coat), NEVER carving into upper/mid sleeves!
+    true_coat_lower_mask = cv2.GaussianBlur(
+        (cv2.dilate(((coat_panels_union > 0.42) & (yy > 995)).astype(np.uint8) * 255, kernel3, iterations=1) > 0).astype(np.float32),
         (3, 3),
         0.5,
     )
 
     def build_arm_with_shoulder_tab(src_rgb, src_a, zone_mask, is_left: bool):
         vis_a = src_a * zone_mask
-        sx0, sx1 = (686, 722) if is_left else (1006, 1042)
-        tab_poly = poly_mask(
-            (FULL_H, FULL_W),
-            [(sx0, 586), (sx1, 594), (sx1, 795), (sx0, 795)],
-            feather=4.5,
-        )
-        sample_box = src_rgb[650:730, 635:675] if is_left else src_rgb[650:730, 1052:1092]
+        # Generous inner shoulder & underarm overlap tab tucked behind coat_front_left/right (z=25,26) so waving NEVER opens a gap!
+        if is_left:
+            tab_pts = [(684, 584), (732, 594), (736, 868), (694, 868)]
+            sample_box = src_rgb[650:745, 635:680]
+        else:
+            tab_pts = [(996, 594), (1044, 584), (1034, 868), (992, 868)]
+            sample_box = src_rgb[650:745, 1048:1093]
+        tab_poly = poly_mask((FULL_H, FULL_W), tab_pts, feather=4.5)
         teal_med = np.median(sample_box.reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
         arm_rgb = np.where((vis_a[:, :, None] < 0.45) & (tab_poly[:, :, None] > 0.05), teal_med[None, None, :], src_rgb)
-        total_a = np.maximum(vis_a, tab_poly * 0.96 * (src_a > 0.2).astype(np.float32))
-        return np.dstack([arm_rgb, np.clip(total_a * 255.0, 0, 255).astype(np.uint8)])
+        total_a = np.maximum(vis_a, tab_poly * 0.97 * (yy >= 584).astype(np.float32))
+        clean_rgb = fill_transparent_rgb_nearest(arm_rgb, total_a)
+        return np.dstack([clean_rgb, np.clip(total_a * 255.0, 0, 255).astype(np.uint8)])
 
-    # 1) ACTION: IDLE ARMS (carved cleanly outside true_coat_body_below_900!)
-    left_idle_zone = poly_mask(
-        (FULL_H, FULL_W),
-        [(280, 560), (696, 578), (704, 650), (698, 760), (691, 855), (672, 920), (620, 1210), (280, 1210)],
-        feather=1.0,
-    ) * (1.0 - true_coat_body_below_900)
-    right_idle_zone = poly_mask(
-        (FULL_H, FULL_W),
-        [(1032, 578), (1448, 560), (1448, 1210), (1108, 1210), (1056, 920), (1035, 855), (1028, 760), (1024, 650)],
-        feather=1.0,
-    ) * (1.0 - true_coat_body_below_900)
+    # Smooth sleeve boundary matching the outer side of the natural armpit-waist gap!
+    left_sleeve_outer_poly = [
+        (280, 560),
+        (696, 578),
+        (706, 650),
+        (708, 775),
+        (694, 858),
+        (677, 902),
+        (661, 945),
+        (644, 985),
+        (626, 1025),
+        (560, 1275),
+        (280, 1275),
+    ]
+    right_sleeve_outer_poly = [
+        (1032, 578),
+        (1448, 560),
+        (1448, 1275),
+        (1168, 1275),
+        (1102, 1025),
+        (1084, 985),
+        (1067, 945),
+        (1051, 902),
+        (1034, 858),
+        (1020, 775),
+        (1022, 650),
+    ]
+
+    # 1) ACTION: IDLE ARMS (complete unbroken sleeves + generous underarm tab!)
+    left_idle_zone = poly_mask((FULL_H, FULL_W), left_sleeve_outer_poly, feather=1.0) * (1.0 - true_coat_lower_mask)
+    right_idle_zone = poly_mask((FULL_H, FULL_W), right_sleeve_outer_poly, feather=1.0) * (1.0 - true_coat_lower_mask)
 
     manifest_layers.append(
         save_trimmed_layer(
@@ -698,14 +760,14 @@ def main():
     # 2) ACTION: HANDS BEHIND BACK (tucked upper sleeves behind coat_front_left/right!)
     behind_left_zone = poly_mask(
         (FULL_H, FULL_W),
-        [(600, 575), (698, 578), (708, 660), (704, 920), (600, 920)],
+        [(600, 575), (698, 578), (708, 660), (704, 985), (600, 985)],
         feather=1.2,
-    )
+    ) * (1.0 - coat_panels_union * 0.96)
     behind_right_zone = poly_mask(
         (FULL_H, FULL_W),
-        [(1030, 578), (1128, 575), (1128, 920), (1024, 920), (1020, 660)],
+        [(1030, 578), (1128, 575), (1128, 985), (1024, 985), (1020, 660)],
         feather=1.2,
-    )
+    ) * (1.0 - coat_panels_union * 0.96)
     manifest_layers.append(
         save_trimmed_layer(
             "arm_behind_left",
@@ -727,12 +789,192 @@ def main():
         )
     )
 
-    # 3) ACTION: STAFF — SPLIT INTO SOFT SLEEVE (arm_staff_sleeve_right) + 100% RIGID STAFF PROP (prop_alchemy_staff)!
-    staff_left_zone = poly_mask(
+    # 3) ACTION: AKIMBO (双手叉腰 — Upper sleeves z=22,23 behind collar + Forearms/Cuffs/Hands z=27,28 in front of coat!)
+    # Compose armless body reference (torso + skirt + coat) to isolate exact akimbo forearms & fingers over coat/skirt!
+    armless_comp = np.full((FULL_H, FULL_W, 3), [225.0, 230.0, 236.0], dtype=np.float32)
+    for l_rgb, l_a in [(peel1_rgb, np.clip(torso_a + skirt_a, 0, 1)), (coat_src_rgb, coat_panels_union)]:
+        armless_comp = armless_comp * (1.0 - l_a[:, :, None]) + l_rgb.astype(np.float32) * l_a[:, :, None]
+    diff_akimbo = np.linalg.norm(akimbo_rgb.astype(np.float32) - armless_comp, axis=2)
+
+    ak_upper_l_zone = poly_mask(
         (FULL_H, FULL_W),
-        [(280, 560), (696, 578), (704, 650), (696, 760), (686, 875), (650, 970), (585, 1210), (280, 1210)],
+        [(440, 565), (698, 578), (710, 650), (708, 760), (440, 760)],
+        feather=2.0,
+    ) * (1.0 - coat_panels_union * 0.92)
+    ak_upper_r_zone = poly_mask(
+        (FULL_H, FULL_W),
+        [(1030, 578), (1288, 565), (1288, 760), (1020, 760), (1018, 650)],
+        feather=2.0,
+    ) * (1.0 - coat_panels_union * 0.92)
+
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_akimbo_upper_left",
+            build_arm_with_shoulder_tab(akimbo_rgb, akimbo_a, ak_upper_l_zone, is_left=True),
+            z_index=22,
+            group="arm_l_akimbo",
+            pivot=(702, 608),
+            extra={"actionMode": "akimbo"},
+        )
+    )
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_akimbo_upper_right",
+            build_arm_with_shoulder_tab(akimbo_rgb, akimbo_a, ak_upper_r_zone, is_left=False),
+            z_index=23,
+            group="arm_r_akimbo",
+            pivot=(1026, 608),
+            extra={"actionMode": "akimbo"},
+        )
+    )
+
+    def extract_akimbo_forearm(is_left: bool):
+        if is_left:
+            f_box = poly_mask(
+                (FULL_H, FULL_W),
+                [(445, 722), (705, 722), (776, 875), (776, 1028), (545, 1028), (445, 925)],
+                feather=1.2,
+            )
+            outside_coat = (coat_panels_union < 0.25) & (xx < 712)
+        else:
+            f_box = poly_mask(
+                (FULL_H, FULL_W),
+                [(1023, 722), (1283, 722), (1283, 925), (1183, 1028), (952, 1028), (952, 875)],
+                feather=1.2,
+            )
+            outside_coat = (coat_panels_union < 0.25) & (xx > 1016)
+
+        ak_r = akimbo_rgb[:, :, 0].astype(np.float32)
+        ak_g = akimbo_rgb[:, :, 1].astype(np.float32)
+        ak_b = akimbo_rgb[:, :, 2].astype(np.float32)
+        is_cuff_or_skin = (
+            (np.minimum(np.minimum(ak_r, ak_g), ak_b) > 175.0)
+            | ((ak_r > 195.0) & (ak_g > 150.0) & ((ak_r - ak_b) > 18.0))
+        )
+        core = (f_box > 0.25) & (akimbo_a > 0.25) & (outside_coat | (diff_akimbo > 16.5) | is_cuff_or_skin)
+        core_u8 = cv2.morphologyEx(core.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel5)
+        fa = keep_largest_cc(core_u8.astype(np.float32) / 255.0, min_area=1800) * akimbo_a
+        # Smooth top join at y=724..748 over arm_akimbo_upper_*
+        top_ramp = np.clip((yy - 722.0) / 18.0, 0.0, 1.0)
+        fa = cv2.GaussianBlur(fa * top_ramp, (3, 3), 0.45)
+        clean = fill_transparent_rgb_nearest(akimbo_rgb, fa)
+        return np.dstack([clean, np.clip(fa * 255.0, 0, 255).astype(np.uint8)])
+
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_akimbo_forearm_left",
+            extract_akimbo_forearm(is_left=True),
+            z_index=27,
+            group="arm_l_akimbo_front",
+            pivot=(680, 910),
+            extra={"actionMode": "akimbo"},
+        )
+    )
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_akimbo_forearm_right",
+            extract_akimbo_forearm(is_left=False),
+            z_index=28,
+            group="arm_r_akimbo_front",
+            pivot=(1048, 910),
+            extra={"actionMode": "akimbo"},
+        )
+    )
+
+    # 4) TRANSIENT GESTURE: VERTICAL RAISED HAND WAVE (greet — 3D Cuff Sandwich: Sleeve z=23 < Waving Hand z=27 < White Cuff Lip z=28!)
+    greet_left_zone = poly_mask((FULL_H, FULL_W), left_sleeve_outer_poly, feather=1.0) * (1.0 - true_coat_lower_mask)
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_greet_left",
+            build_arm_with_shoulder_tab(greet_rgb, greet_a, greet_left_zone, is_left=True),
+            z_index=22,
+            group="arm_l_greet",
+            pivot=(702, 608),
+            extra={"actionMode": "greet"},
+        )
+    )
+
+    # Extract upright bare waving palm + wrist (y=480..722, x=1125..1325) cleanly via skin tone + enclosed hand contour!
+    gr_r = greet_rgb[:, :, 0].astype(np.float32)
+    gr_g = greet_rgb[:, :, 1].astype(np.float32)
+    gr_b = greet_rgb[:, :, 2].astype(np.float32)
+    greet_hand_box = poly_mask(
+        (FULL_H, FULL_W),
+        [(1125, 475), (1330, 475), (1330, 726), (1245, 726), (1182, 714), (1125, 678)],
         feather=1.0,
-    ) * (1.0 - true_coat_body_below_900)
+    )
+    is_greet_skin = (gr_r > 195.0) & (gr_g > 155.0) & ((gr_r - gr_b) > 16.0) & ((gr_r - gr_g) > 12.0)
+    # Include finger dark outlines tightly adjacent to skin above the white cuff!
+    skin_dil = cv2.dilate((is_greet_skin & (greet_hand_box > 0.25) & (greet_a > 0.3)).astype(np.uint8) * 255, kernel5, iterations=1) > 0
+    is_white_cuff_px = (np.minimum(np.minimum(gr_r, gr_g), gr_b) > 208.0) & ((gr_r - gr_b) < 15.0) & (yy > 662)
+    hand_raw = skin_dil & (greet_a > 0.25) & (greet_hand_box > 0.2) & (~is_white_cuff_px)
+    hand_u8 = keep_single_closest_cc(cv2.morphologyEx(hand_raw.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel3), 1218.0, 595.0, min_area=400)
+    hand_vis_a = cv2.GaussianBlur(hand_u8.astype(np.float32) / 255.0, (3, 3), 0.45) * greet_a
+
+    # Add 22px downward porcelain wrist-skin anchor tab tucked INSIDE the cuff opening so ±12° waving NEVER opens a wrist gap!
+    wrist_tab_poly = poly_mask(
+        (FULL_H, FULL_W),
+        [(1162, 682), (1222, 696), (1216, 738), (1154, 724)],
+        feather=3.0,
+    )
+    wrist_skin_med = np.median(greet_rgb[635:675, 1175:1215].reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
+    hand_rgb_ext = np.where((hand_vis_a[:, :, None] < 0.45) & (wrist_tab_poly[:, :, None] > 0.05), wrist_skin_med[None, None, :], greet_rgb)
+    hand_total_a = np.maximum(hand_vis_a, wrist_tab_poly * 0.98)
+    hand_clean_rgb = fill_transparent_rgb_nearest(hand_rgb_ext, hand_total_a)
+
+    # Raised greet sleeve (z=23): remove bare waving hand above cuff & fill cuff inner opening with authentic cuff-hollow lavender-gray!
+    greet_sleeve_zone = poly_mask(
+        (FULL_H, FULL_W),
+        [(1022, 575), (1115, 575), (1298, 668), (1298, 975), (1045, 975), (1022, 835)],
+        feather=1.0,
+    ) * (1.0 - coat_panels_union * 0.95)
+    cuff_inner_shade = np.median(greet_rgb[725:765, 1218:1255].reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
+    greet_sleeve_src_rgb = np.where((hand_vis_a[:, :, None] > 0.25) & (yy[:, :, None] > 655), cuff_inner_shade[None, None, :], greet_rgb)
+    greet_sleeve_clean_a = greet_a * greet_sleeve_zone * (1.0 - hand_vis_a * (yy < 685).astype(np.float32))
+    greet_sleeve_rgba = build_arm_with_shoulder_tab(greet_sleeve_src_rgb, greet_sleeve_clean_a, np.ones((FULL_H, FULL_W), dtype=np.float32), is_left=False)
+
+    # Front folded white cuff collar lip (z=28, sits OVER the waving wrist tab for true 3D sleeve opening!)
+    cuff_lip_zone = poly_mask(
+        (FULL_H, FULL_W),
+        [(1112, 672), (1202, 704), (1245, 765), (1212, 818), (1108, 760)],
+        feather=1.2,
+    )
+    cuff_lip_a = cuff_lip_zone * greet_a * (1.0 - (hand_vis_a * (yy < 692).astype(np.float32)))
+    cuff_lip_rgb = fill_transparent_rgb_nearest(greet_rgb, cuff_lip_a)
+
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_greet_sleeve_right",
+            greet_sleeve_rgba,
+            z_index=23,
+            group="arm_r_greet",
+            pivot=(1026, 610),
+            extra={"actionMode": "greet", "wristX": 1192.0, "wristY": 706.0},
+        )
+    )
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_greet_hand_right",
+            np.dstack([hand_clean_rgb, np.clip(hand_total_a * 255.0, 0, 255).astype(np.uint8)]),
+            z_index=27,
+            group="hand_r_greet",
+            pivot=(1192, 706),
+            extra={"actionMode": "greet", "rigid": True, "wristX": 1192.0, "wristY": 706.0},
+        )
+    )
+    manifest_layers.append(
+        save_trimmed_layer(
+            "arm_greet_cuff_lip",
+            np.dstack([cuff_lip_rgb, np.clip(cuff_lip_a * 255.0, 0, 255).astype(np.uint8)]),
+            z_index=28,
+            group="cuff_r_greet",
+            pivot=(1026, 610),
+            extra={"actionMode": "greet"},
+        )
+    )
+
+    # 5) ACTION: STAFF — SPLIT INTO SOFT SLEEVE + 100% RIGID STAFF PROP!
+    staff_left_zone = poly_mask((FULL_H, FULL_W), left_sleeve_outer_poly, feather=1.0) * (1.0 - true_coat_lower_mask)
     manifest_layers.append(
         save_trimmed_layer(
             "arm_staff_left",
@@ -744,8 +986,6 @@ def main():
         )
     )
 
-    # Clean curve separating the raised teal sleeve + wide white cuff (left of wrist x~1295..1330) from the gripping hand + complete staff!
-    # Notice: at y=700..855, white cuff outer ring ends around x=1295..1335 while gripping hand + staff shaft sit at x>=1295 (and above y=695 or below y=920, 100% of x>1060 is the staff!).
     staff_prop_poly = poly_mask(
         (FULL_H, FULL_W),
         [
@@ -772,8 +1012,8 @@ def main():
             (1365, 980),
             (1140, 980),
             (1042, 885),
-            (1022, 815),
-            (1024, 650),
+            (1020, 815),
+            (1022, 650),
             (1032, 578),
         ],
         feather=1.0,
@@ -783,7 +1023,6 @@ def main():
     sleeve_staff_zone = np.clip(staff_all_right_zone * (1.0 - staff_prop_poly * 0.96), 0.0, 1.0)
     sleeve_staff_rgba = build_arm_with_shoulder_tab(staff_rgb, staff_a, sleeve_staff_zone, is_left=False)
 
-    # Extend cuff inner opening 16px rightward under wrist grip (1315, 755) with authentic lavender-gray cuff hollow shade so wrist rotation NEVER opens a gap!
     cuff_hollow_poly = poly_mask(
         (FULL_H, FULL_W),
         [(1272, 716), (1344, 720), (1350, 825), (1280, 835)],
@@ -816,12 +1055,8 @@ def main():
         )
     )
 
-    # 4) ACTION: GLOWING ALCHEMY FLASK — SPLIT INTO LEFT ARM + RIGHT SLEEVE + 100% RIGID FLASK PROP!
-    flask_left_zone = poly_mask(
-        (FULL_H, FULL_W),
-        [(360, 560), (696, 578), (704, 650), (696, 760), (686, 875), (650, 970), (575, 1275), (360, 1275)],
-        feather=1.0,
-    ) * (1.0 - true_coat_body_below_900)
+    # 6) ACTION: GLOWING ALCHEMY FLASK — SPLIT INTO LEFT ARM + RIGHT SLEEVE + 100% RIGID FLASK PROP!
+    flask_left_zone = poly_mask((FULL_H, FULL_W), left_sleeve_outer_poly, feather=1.0) * (1.0 - true_coat_lower_mask)
     manifest_layers.append(
         save_trimmed_layer(
             "arm_flask_left",
@@ -855,11 +1090,11 @@ def main():
             (1450, 945),
             (1135, 945),
             (1042, 875),
-            (1022, 805),
-            (1024, 650),
+            (1020, 805),
+            (1022, 650),
         ],
         feather=1.0,
-    ) * (1.0 - true_coat_body_below_900)
+    ) * (1.0 - true_coat_lower_mask)
 
     prop_flask_a = keep_largest_cc(flask_a * flask_prop_poly, min_area=1200)
     sleeve_flask_zone = np.clip(flask_all_right_zone * (1.0 - flask_prop_poly * 0.95), 0.0, 1.0)
@@ -897,7 +1132,7 @@ def main():
         )
     )
 
-    # 5) ACTION: READING ALCHEMY RECIPE BOOK
+    # 7) ACTION: READING ALCHEMY RECIPE BOOK
     book_upper_sleeves = poly_mask(
         (FULL_H, FULL_W),
         [
@@ -940,7 +1175,7 @@ def main():
         )
     )
 
-    # Save Notch-Free Outer Coat Front Panels (z=25, 26)
+    # Save Step-Free Smooth A-Line Outer Coat Front Panels (z=25, 26)
     manifest_layers.append(
         save_trimmed_layer(
             "coat_front_left",
@@ -979,10 +1214,9 @@ def main():
         )
     )
 
-    # Smooth Curved Coat Back Hem Lining (z=5, follows a natural curved arc tucked cleanly inside front coat panels!)
+    # Smooth Curved Coat Back Hem Lining (z=5)
     beige_lining_med = np.median(behind_rgb[1355:1395, 650:685].reshape(-1, 3).astype(np.float32), axis=0)
     navy_border_med = np.median(behind_rgb[1415:1430, 645:685].reshape(-1, 3).astype(np.float32), axis=0)
-    # Natural upward-arching back coat curve matching master_fused (y=1432 at sides -> y=1426 at center, tucked strictly inside x=640..1088)
     arc_pts = [(646, 1150), (1082, 1150)]
     for u in np.linspace(1.0, -1.0, 21):
         ax = 864.0 + u * 234.0
@@ -1011,10 +1245,9 @@ def main():
     )
 
     # =========================================================================
-    # LAYER 7: 4K HEAD BASE (BROWLESS & MOUTHLESS), 4-DOF BROWS, SCALABLE IRISES,
-    #          HALF-MOON LIDS, 6 CLEAN MOUTHS & ANIME EMOTION DECALS
+    # LAYER 7: 4K HEAD BASE, SPOTLESS SCLERA, TRUE IRIS DISCS, SYMMETRIC DUAL
+    #          CATCHLIGHTS, 4-DOF BROWS, HALF-MOON LIDS, 6 MOUTHS & DECALS
     # =========================================================================
-    # Extract independent 4-DOF Eyebrows (brow_left, brow_right) from clean bare forehead occl_rgb, AND inpaint brows off occl_rgb!
     brow_zone_l = poly_mask((FULL_H, FULL_W), [(754, 326), (838, 326), (838, 364), (754, 364)], feather=1.5)
     brow_zone_r = poly_mask((FULL_H, FULL_W), [(890, 326), (974, 326), (974, 364), (890, 364)], feather=1.5)
     brow_union_zone = np.clip(brow_zone_l + brow_zone_r, 0.0, 1.0)
@@ -1050,13 +1283,13 @@ def main():
         + occl_browless_rgb.astype(np.float32) * forehead_blend[:, :, None]
     ).astype(np.uint8)
 
-    # Eye socket sclera & clipping masks
+    # Eye socket sclera & clipping masks (centered on true eye openings: left ~804, right ~921)
     occl_gray = cv2.cvtColor(occl_browless_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     occl_sat = occl_browless_rgb.max(axis=2).astype(np.float32) - occl_browless_rgb.min(axis=2).astype(np.float32)
 
     def extract_eye_socket(cx, cy, rx, ry):
         ell = (((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) <= 1.0
-        raw = ell & (occl_gray > 200.0) & (occl_sat < 42.0)
+        raw = ell & (occl_gray > 198.0) & (occl_sat < 44.0)
         raw_u8 = cv2.morphologyEx(raw.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel5)
         nl, lbls, stats, centroids = cv2.connectedComponentsWithStats(raw_u8, 8)
         best = np.zeros_like(raw_u8)
@@ -1067,20 +1300,69 @@ def main():
                 best_area = area
                 best = (lbls == i).astype(np.uint8) * 255
         best = cv2.dilate(best, kernel3, iterations=1)
-        return cv2.GaussianBlur(best.astype(np.float32) / 255.0, (5, 5), 1.0)
+        return cv2.GaussianBlur(best.astype(np.float32) / 255.0, (5, 5), 0.9)
 
-    socket_left = extract_eye_socket(795.0, 409.0, 42.0, 27.5)
-    socket_right = extract_eye_socket(928.0, 409.0, 42.0, 27.5)
+    # Strict anatomical almond eye-opening polygons (bounded strictly below upper eyelash arch & inside inner/outer canthus so sclera/clip NEVER bleeds onto nose bridge!)
+    almond_left = poly_mask(
+        (FULL_H, FULL_W),
+        [
+            (776, 415),
+            (780, 404),
+            (792, 397),
+            (807, 396),
+            (820, 400),
+            (828, 408),
+            (829, 416),
+            (823, 424),
+            (806, 427),
+            (788, 425),
+            (779, 421),
+        ],
+        feather=1.2,
+    )
+    almond_right = poly_mask(
+        (FULL_H, FULL_W),
+        [
+            (898, 416),
+            (899, 408),
+            (907, 400),
+            (920, 396),
+            (935, 397),
+            (947, 404),
+            (951, 415),
+            (948, 421),
+            (939, 425),
+            (921, 427),
+            (904, 424),
+        ],
+        feather=1.2,
+    )
+    socket_left = np.minimum(extract_eye_socket(804.0, 410.0, 34.0, 25.0), almond_left)
+    socket_right = np.minimum(extract_eye_socket(921.0, 410.0, 34.0, 25.0), almond_right)
+    # Guarantee full smooth almond coverage across the sclera opening
+    socket_left = np.maximum(socket_left, almond_left * 0.96)
+    socket_right = np.maximum(socket_right, almond_right * 0.96)
     eye_socket_union = np.clip(socket_left + socket_right, 0.0, 1.0)
 
+    # Purify sclera interior on occl_browless_rgb so extreme gaze reveals 100% spotless warm-white sclera + soft top lid shadow!
+    top_ao = np.clip((404.0 - yy) / 11.0, 0.0, 1.0)[:, :, None]
+    pure_sclera_rgb = np.clip(
+        np.array([250.0, 245.0, 246.0])[None, None, :] * (1.0 - top_ao)
+        + np.array([218.0, 198.0, 208.0])[None, None, :] * top_ao,
+        0,
+        255,
+    ).astype(np.uint8)
     sclera_replace = cv2.GaussianBlur(
         cv2.dilate((eye_socket_union > 0.25).astype(np.uint8) * 255, kernel5, iterations=1).astype(np.float32) / 255.0,
         (7, 7),
-        1.5,
+        1.4,
     )
+    clean_socket_fill = (
+        occl_browless_rgb.astype(np.float32) * 0.28 + pure_sclera_rgb.astype(np.float32) * 0.72
+    ).astype(np.uint8)
     head_rgb = (
         head_rgb.astype(np.float32) * (1.0 - sclera_replace[:, :, None])
-        + occl_browless_rgb.astype(np.float32) * sclera_replace[:, :, None]
+        + clean_socket_fill.astype(np.float32) * sclera_replace[:, :, None]
     ).astype(np.uint8)
 
     # Erase default closed mouth line from head_rgb & extract clean mouth_closed
@@ -1107,72 +1389,158 @@ def main():
     eye_mask_rgba[:, :, :3] = 255
     eye_mask_rgba[:, :, 3] = np.clip(eye_socket_union * 255.0, 0, 255).astype(np.uint8)
     manifest_layers.append(
-        save_trimmed_layer("eye_clip_mask", eye_mask_rgba, z_index=31, group="mask", pivot=(863, 411))
+        save_trimmed_layer("eye_clip_mask", eye_mask_rgba, z_index=31, group="mask", pivot=(863, 410))
     )
 
-    # Irises + Specular Highlights (scalable around exact iris centers (796,411) and (928,411)!)
-    def extract_iris_and_highlight(cx: float, cy: float, rx: float, ry: float):
-        in_eye = (((xx - cx) / (rx * 0.92)) ** 2 + ((yy - cy) / (ry * 0.92)) ** 2) <= 1.0
+    # =========================================================================
+    # STAGE 1A.2 GUARDRAIL 5: STRICT TRUE IRIS DISCS + SYMMETRIC LUMINOUS
+    # CALIBRATION + OPTICALLY HOMOLOGOUS DUAL SPECULAR CATCHLIGHTS!
+    # =========================================================================
+    def build_clean_iris_texture(cx: float, cy: float, rx: float, ry: float):
+        r_norm = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+        in_disc = r_norm <= 1.08
         sat = base_rgb.max(axis=2).astype(np.float32) - base_rgb.min(axis=2).astype(np.float32)
-        bright_hl = in_eye & (base_rgb.min(axis=2) > 232) & (sat < 26.0) & (yy < cy + ry * 0.35)
-        hl_mask = cv2.GaussianBlur(bright_hl.astype(np.float32), (3, 3), 0.6)
-        hy_pts, hx_pts = np.where(bright_hl)
-        hx = float(hx_pts.mean()) if len(hx_pts) > 0 else cx - 12.0
-        hy = float(hy_pts.mean()) if len(hy_pts) > 0 else cy - 10.0
-        hl_rgba = np.dstack([np.full_like(base_rgb, 255), np.clip(hl_mask * 255.0, 0, 255).astype(np.uint8)])
+        # Detect pure-white catchlights, bangs-tinted pink catchlights, AND any dark upper-eyelash overlap on the upper rim!
+        ul_spot = (((xx - (cx - 8.2)) / 7.2) ** 2 + ((yy - (cy - 7.5)) / 6.8) ** 2) <= 1.0
+        upper_lash_overlap = (yy < cy - 5.5) & (r_norm > 0.68) & (base_rgb[:, :, 1] < 58)
+        baked_hl = in_disc & (
+            ((base_rgb.min(axis=2) > 218) & (sat < 32.0))
+            | (ul_spot & (base_rgb[:, :, 0] > 222) & (base_rgb[:, :, 1] > 142) & (base_rgb[:, :, 2] > 155))
+            | upper_lash_overlap
+        )
+        hl_inp = cv2.dilate(baked_hl.astype(np.uint8) * 255, kernel3, iterations=1)
+        iris_no_hl = cv2.inpaint(base_rgb, hl_inp, 5, cv2.INPAINT_TELEA)
+        return iris_no_hl, r_norm
 
-        iris_ell = np.clip(1.18 - np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2), 0.0, 0.22) / 0.22
-        hl_inp = cv2.dilate(bright_hl.astype(np.uint8) * 255, kernel3, iterations=1)
-        iris_filled = cv2.inpaint(base_rgb, hl_inp, 5, cv2.INPAINT_TELEA)
+    iris_l_tex, r_norm_l = build_clean_iris_texture(IRIS_LEFT_CX, IRIS_LEFT_CY, IRIS_RX, IRIS_RY)
+    iris_r_tex, r_norm_r = build_clean_iris_texture(IRIS_RIGHT_CX, IRIS_RIGHT_CY, IRIS_RX - 0.3, IRIS_RY)
 
-        ir_rgb, ir_diff_a = unpremultiply_against_bg(iris_filled, occl_browless_rgb, min_diff=12.0, full_diff=45.0)
-        core_ell = (((xx - cx) / (rx * 0.78)) ** 2 + ((yy - cy) / (ry * 0.78)) ** 2) <= 1.0
-        ir_a = np.maximum(ir_diff_a, core_ell.astype(np.float32) * 0.96) * iris_ell
-        lash_cut_y = cy - ry * 0.78
-        ir_a *= np.clip((yy - lash_cut_y) / 5.0, 0.0, 1.0)
-        ir_rgba = np.dstack([ir_rgb, np.clip(ir_a * 255.0, 0, 255).astype(np.uint8)])
-        return ir_rgba, hl_rgba, (hx, hy)
+    # Calibrate Right Iris brightness & ruby-amber richness to match Left Iris (removes bangs shadow dullness!)
+    l_roi = iris_l_tex[int(IRIS_LEFT_CY - 16) : int(IRIS_LEFT_CY + 17), int(IRIS_LEFT_CX - 16) : int(IRIS_LEFT_CX + 17)]
+    r_y0, r_x0 = int(IRIS_RIGHT_CY - 16), int(IRIS_RIGHT_CX - 16)
+    r_roi = iris_r_tex[r_y0 : r_y0 + 33, r_x0 : r_x0 + 33]
+    yy_i, xx_i = np.mgrid[-16:17, -16:17]
+    cal_mask = ((xx_i / 14.0) ** 2 + (yy_i / 14.0) ** 2 <= 1.0).astype(np.float32)
+    r_roi_matched = match_skin_tone(r_roi, l_roi, cal_mask)
+    iris_r_tex = iris_r_tex.copy()
+    blend_cal = cv2.GaussianBlur(cal_mask, (7, 7), 1.8)[:, :, None]
+    iris_r_tex[r_y0 : r_y0 + 33, r_x0 : r_x0 + 33] = np.clip(
+        r_roi.astype(np.float32) * (1.0 - blend_cal) + r_roi_matched.astype(np.float32) * blend_cal,
+        0,
+        255,
+    ).astype(np.uint8)
 
-    iris_l, hl_l, hl_piv_l = extract_iris_and_highlight(796.0, 411.0, 31.0, 28.0)
-    iris_r, hl_r, hl_piv_r = extract_iris_and_highlight(928.0, 411.0, 31.0, 28.0)
-    manifest_layers.append(save_trimmed_layer("iris_left", iris_l, z_index=34, group="iris_l", pivot=(796, 411)))
-    manifest_layers.append(save_trimmed_layer("iris_right", iris_r, z_index=35, group="iris_r", pivot=(928, 411)))
-    manifest_layers.append(save_trimmed_layer("highlight_left", hl_l, z_index=36, group="hl_l", pivot=hl_piv_l))
-    manifest_layers.append(save_trimmed_layer("highlight_right", hl_r, z_index=37, group="hl_r", pivot=hl_piv_r))
+    def finalize_iris_rgba(tex_rgb: np.ndarray, r_norm: np.ndarray, cy: float, ry: float, tag: str):
+        # Strictly zero outside true colored iris disc (r_norm >= 1.02) AND exclude any outer white sclera edge pixels!
+        sat = tex_rgb.max(axis=2).astype(np.float32) - tex_rgb.min(axis=2).astype(np.float32)
+        is_sclera_bleed = (r_norm > 0.78) & (tex_rgb.min(axis=2) > 206) & (sat < 34.0)
+        disc_a = np.clip((1.02 - r_norm) / 0.10, 0.0, 1.0) * (1.0 - is_sclera_bleed.astype(np.float32))
+        lash_cut_y = cy - ry * 0.90
+        disc_a *= np.clip((yy - lash_cut_y) / 3.8, 0.0, 1.0)
+        disc_a = cv2.GaussianBlur(disc_a, (3, 3), 0.45)
+        disc_a = np.where(r_norm >= 1.04, 0.0, disc_a)
 
-    # Anime 4-Point Sparkling Star Eye Catchlights (fx_star_left / fx_star_right, z=38, 39) from star_rgb!
-    def extract_star_highlight(cx: float, cy: float):
-        in_iris = (((xx - cx) / 28.0) ** 2 + ((yy - cy) / 25.0) ** 2) <= 1.0
-        luma_gain = star_rgb.astype(np.float32).mean(axis=2) - base_rgb.astype(np.float32).mean(axis=2)
-        star_core = in_iris & ((luma_gain > 20.0) | ((star_rgb.min(axis=2) > 218) & (star_rgb[:, :, 0] > 238)))
-        star_a = cv2.GaussianBlur(star_core.astype(np.float32), (3, 3), 0.55) * in_iris.astype(np.float32)
-        s_rgb = np.clip(star_rgb.astype(np.float32) * 1.06, 0, 255).astype(np.uint8)
-        s_rgb = fill_transparent_rgb_nearest(s_rgb, star_a)
-        return np.dstack([s_rgb, np.clip(star_a * 255.0, 0, 255).astype(np.uint8)])
+        # Sanitize transparent RGB from deep colored iris interior (r_norm <= 0.85) so rim NEVER has cyan/black garbage!
+        clean_rgb = fill_transparent_rgb_nearest(tex_rgb, (r_norm <= 0.86).astype(np.float32) * disc_a)
 
-    manifest_layers.append(save_trimmed_layer("fx_star_left", extract_star_highlight(796.0, 412.0), z_index=38, group="fx_star", pivot=(796, 412)))
-    manifest_layers.append(save_trimmed_layer("fx_star_right", extract_star_highlight(928.0, 412.0), z_index=39, group="fx_star", pivot=(928, 412)))
+        outside_leak = int((disc_a[r_norm >= 1.05] > 0.005).sum())
+        vis_px = clean_rgb[disc_a > 0.15]
+        cyan_px = int(((vis_px[:, 2].astype(int) - vis_px[:, 0].astype(int)) > 8).sum())
+        print(f"  [QA] {tag}: outside_disc_px={outside_leak} (must be 0), cyan_garbage_px={cyan_px} (must be 0), meanRGB={vis_px.mean(axis=0).round(1).tolist()}")
+        assert outside_leak == 0 and cyan_px == 0, f"Iris QA failed on {tag}!"
+        return np.dstack([clean_rgb, np.clip(disc_a * 255.0, 0, 255).astype(np.uint8)])
 
-    # Anime Pink Diagonal Blush Hatch Lines (fx_blush_lines, z=33) on cheeks from star_rgb!
-    cheek_blush_zone = np.clip(
-        poly_mask((FULL_H, FULL_W), [(758, 434), (832, 434), (832, 464), (758, 464)], feather=3.0)
-        + poly_mask((FULL_H, FULL_W), [(894, 434), (968, 434), (968, 464), (894, 464)], feather=3.0),
-        0.0,
-        1.0,
-    )
-    red_gain = (star_rgb[:, :, 0].astype(np.float32) - star_rgb[:, :, 1].astype(np.float32)) - (
-        base_rgb[:, :, 0].astype(np.float32) - base_rgb[:, :, 1].astype(np.float32)
-    )
-    blush_a = np.clip((red_gain - 4.5) / 14.0, 0.0, 1.0) * cheek_blush_zone * head_silhouette_a
-    blush_a = cv2.GaussianBlur(blush_a, (3, 3), 0.45)
-    blush_pink_rgb = np.full((FULL_H, FULL_W, 3), [238, 118, 136], dtype=np.uint8)
+    iris_l_rgba = finalize_iris_rgba(iris_l_tex, r_norm_l, IRIS_LEFT_CY, IRIS_RY, "iris_left")
+    iris_r_rgba = finalize_iris_rgba(iris_r_tex, r_norm_r, IRIS_RIGHT_CY, IRIS_RY, "iris_right")
+
+    # Optically Homologous Dual Specular Catchlights (crisp upper-left primary oval + subtle lower-right secondary gem dot, 0 sclera dust!)
+    def build_clean_dual_highlight(cx: float, cy: float, tag: str):
+        # Upper-left primary catchlight (tilted -22 deg anime oval at dx=-7.6, dy=-6.8)
+        dx1 = xx - (cx - 7.6)
+        dy1 = yy - (cy - 6.8)
+        c_ang, s_ang = np.cos(-0.38), np.sin(-0.38)
+        rx1 = dx1 * c_ang - dy1 * s_ang
+        ry1 = dx1 * s_ang + dy1 * c_ang
+        r1 = np.sqrt((rx1 / 4.7) ** 2 + (ry1 / 3.6) ** 2)
+        hl_main = np.clip((1.06 - r1) / 0.24, 0.0, 1.0)
+
+        # Lower-right soft secondary gem catchlight (dx=+6.4, dy=+6.8)
+        r2 = np.sqrt(((xx - (cx + 6.4)) / 2.3) ** 2 + ((yy - (cy + 6.8)) / 2.0) ** 2)
+        hl_sub = np.clip((1.08 - r2) / 0.32, 0.0, 1.0) * 0.82
+
+        # Soft upper-right micro pin-dot for crystalline Atelier NOCO depth (dx=+5.5, dy=-7.2)
+        r3 = np.sqrt(((xx - (cx + 5.5)) / 1.45) ** 2 + ((yy - (cy - 7.2)) / 1.45) ** 2)
+        hl_pin = np.clip((1.10 - r3) / 0.38, 0.0, 1.0) * 0.68
+
+        hl_a = cv2.GaussianBlur(np.maximum(hl_main, np.maximum(hl_sub, hl_pin)), (3, 3), 0.42)
+        vis_ys, vis_xs = np.where(hl_a > 0.15)
+        span_w = int(vis_xs.max() - vis_xs.min() + 1)
+        print(f"  [QA] {tag}: opaque_px={int((hl_a > 0.7).sum())}, span_w={span_w}px (must be <= 24px, was 46px sclera dust)")
+        assert span_w <= 24 and int((hl_a > 0.7).sum()) >= 35, f"Highlight QA failed on {tag}!"
+        hl_rgb = np.full((FULL_H, FULL_W, 3), 255, dtype=np.uint8)
+        return np.dstack([hl_rgb, np.clip(hl_a * 255.0, 0, 255).astype(np.uint8)]), (cx - 7.6, cy - 6.8)
+
+    hl_l_rgba, hl_piv_l = build_clean_dual_highlight(IRIS_LEFT_CX, IRIS_LEFT_CY, "highlight_left")
+    hl_r_rgba, hl_piv_r = build_clean_dual_highlight(IRIS_RIGHT_CX, IRIS_RIGHT_CY, "highlight_right")
+
+    manifest_layers.append(save_trimmed_layer("iris_left", iris_l_rgba, z_index=34, group="iris_l", pivot=(IRIS_LEFT_CX, IRIS_LEFT_CY)))
+    manifest_layers.append(save_trimmed_layer("iris_right", iris_r_rgba, z_index=35, group="iris_r", pivot=(IRIS_RIGHT_CX, IRIS_RIGHT_CY)))
+    manifest_layers.append(save_trimmed_layer("highlight_left", hl_l_rgba, z_index=36, group="hl_l", pivot=hl_piv_l))
+    manifest_layers.append(save_trimmed_layer("highlight_right", hl_r_rgba, z_index=37, group="hl_r", pivot=hl_piv_r))
+
+    # Clean 4-Point Sparkling Star Eye Catchlights (fx_star_left / fx_star_right, z=38, 39) centered on true irises!
+    def build_star_highlight(cx: float, cy: float):
+        dx = xx - cx
+        dy = yy - (cy + 1.0)
+        # Crisp golden-white 4-point star + tiny companion sparkle inside iris disc
+        ax_d = np.abs(dx) / 11.5
+        ay_d = np.abs(dy) / 12.5
+        star_shape = np.power(ax_d + 1e-4, 0.58) + np.power(ay_d + 1e-4, 0.58)
+        main_star = np.clip((1.0 - star_shape) / 0.22, 0.0, 1.0)
+        sub_dx = np.abs(xx - (cx + 7.2)) / 4.8
+        sub_dy = np.abs(yy - (cy + 6.5)) / 5.0
+        sub_star = np.clip((1.0 - (np.power(sub_dx + 1e-4, 0.62) + np.power(sub_dy + 1e-4, 0.62))) / 0.28, 0.0, 1.0) * 0.88
+        st_a = cv2.GaussianBlur(np.maximum(main_star, sub_star), (3, 3), 0.42)
+        core_w = np.clip((0.75 - star_shape) / 0.35, 0.0, 1.0)[:, :, None]
+        st_rgb = np.clip(
+            np.array([255.0, 236.0, 168.0])[None, None, :] * (1.0 - core_w)
+            + np.array([255.0, 254.0, 248.0])[None, None, :] * core_w,
+            0,
+            255,
+        ).astype(np.uint8)
+        return np.dstack([st_rgb, np.clip(st_a * 255.0, 0, 255).astype(np.uint8)])
+
+    manifest_layers.append(save_trimmed_layer("fx_star_left", build_star_highlight(IRIS_LEFT_CX, IRIS_LEFT_CY), z_index=38, group="fx_star", pivot=(IRIS_LEFT_CX, IRIS_LEFT_CY)))
+    manifest_layers.append(save_trimmed_layer("fx_star_right", build_star_highlight(IRIS_RIGHT_CX, IRIS_RIGHT_CY), z_index=39, group="fx_star", pivot=(IRIS_RIGHT_CX, IRIS_RIGHT_CY)))
+
+    # Crisp Hand-Crafted Anime Diagonal Blush Hatch Lines (fx_blush_lines, z=33 — zero blotchy diff noise!)
+    blush_canvas = np.zeros((FULL_H * 2, FULL_W * 2), dtype=np.uint8)
+    left_strokes = [
+        ((772, 451), (779, 439)),
+        ((782, 454), (790, 438)),
+        ((793, 455), (801, 439)),
+        ((804, 454), (811, 440)),
+        ((814, 452), (820, 442)),
+    ]
+    right_strokes = [
+        ((908, 452), (914, 441)),
+        ((917, 454), (924, 439)),
+        ((927, 455), (935, 439)),
+        ((938, 454), (946, 438)),
+        ((949, 451), (956, 440)),
+    ]
+    for (x0s, y0s), (x1s, y1s) in left_strokes + right_strokes:
+        cv2.line(blush_canvas, (int(x0s * 2), int(y0s * 2)), (int(x1s * 2), int(y1s * 2)), 235, thickness=4, lineType=cv2.LINE_AA)
+    blush_a = cv2.resize(blush_canvas, (FULL_W, FULL_H), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    blush_a = cv2.GaussianBlur(blush_a, (3, 3), 0.45) * head_silhouette_a * (1.0 - cv2.GaussianBlur(((wine_score > 24.0) & (g_f < 145.0)).astype(np.float32), (5, 5), 1.0)) * 0.82
+    blush_pink_rgb = np.full((FULL_H, FULL_W, 3), [236, 114, 132], dtype=np.uint8)
     manifest_layers.append(
         save_trimmed_layer(
             "fx_blush_lines",
             np.dstack([blush_pink_rgb, np.clip(blush_a * 255.0, 0, 255).astype(np.uint8)]),
             z_index=33,
             group="fx_blush",
-            pivot=(863, 448),
+            pivot=(863, 447),
         )
     )
 
@@ -1188,7 +1556,7 @@ def main():
     manifest_layers.append(save_trimmed_layer("upper_lash_left", extract_upper_lash(lash_l_zone), z_index=40, group="lash_l", pivot=(795, 390)))
     manifest_layers.append(save_trimmed_layer("upper_lash_right", extract_upper_lash(lash_r_zone), z_index=41, group="lash_r", pivot=(929, 390)))
 
-    # Tiny Glistening Corner Teardrops (fx_teardrops, z=42) from pout_rgb!
+    # Tiny Glistening Corner Teardrops (fx_teardrops, z=42)
     tear_zone = np.clip(
         poly_mask((FULL_H, FULL_W), [(756, 414), (802, 414), (802, 444), (756, 444)], feather=1.5)
         + poly_mask((FULL_H, FULL_W), [(926, 414), (970, 414), (970, 444), (926, 444)], feather=1.5),
@@ -1209,7 +1577,6 @@ def main():
         )
     )
 
-    # Clean forehead bang tips on closed/happy/halfmoon eyelid patches before cropping eyelids
     temple_hair = ((wine_score > 24.0) & (g_f < 145.0) & ((xx < 766) | (xx > 960))).astype(np.float32)
     not_temple_hair = 1.0 - cv2.GaussianBlur(temple_hair, (5, 5), 1.0)
 
@@ -1225,8 +1592,6 @@ def main():
     happy_clean = clean_bangs_on_lid_patch(happy_rgb)
     cat_clean = clean_bangs_on_lid_patch(cat_rgb)
 
-    # Authentic Live2D Half-Moon Upper Eyelids (half_lid_left / half_lid_right, z=43, 44):
-    # Sample Sophie's exact upper-eyelid porcelain skin right at y=375 (RGB ~ [253,233,225]) so it blends with 0.0 seam into head_base!
     porcelain_lid_med = np.median(head_rgb[372:377, 782:812].reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
     pure_lid_skin_rgb = np.broadcast_to(porcelain_lid_med[None, None, :], (FULL_H, FULL_W, 3)).copy()
 
@@ -1243,7 +1608,6 @@ def main():
         hm_raw = (lid_box > 0.12) & (is_porcelain_upper | is_horiz_lash)
         hm_u8 = cv2.morphologyEx(hm_raw.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel3)
         hm_a = (hm_u8.astype(np.float32) / 255.0) * head_silhouette_a * not_temple_hair
-        # Keep 100% opaque alpha across y=373..396 to completely hide head_base's open upper eyelash underneath!
         top_feather = np.clip((yy - 368.0) / 4.5, 0.0, 1.0)
         hm_a = cv2.GaussianBlur(hm_a * top_feather, (3, 3), 0.4)
         use_clean_lid_skin = (cat_clean.min(axis=2) >= 165) | (yy <= 390)
@@ -1254,7 +1618,6 @@ def main():
     manifest_layers.append(save_trimmed_layer("half_lid_left", build_half_moon_lid(True), z_index=43, group="lid_half_l", pivot=(796, 388)))
     manifest_layers.append(save_trimmed_layer("half_lid_right", build_half_moon_lid(False), z_index=44, group="lid_half_r", pivot=(928, 388)))
 
-    # Full Blink & Happy ^ ^ Eyelids (z=45..48)
     left_lid_poly = [(760, 375), (796, 368), (842, 374), (844, 434), (826, 450), (766, 450), (756, 428)]
     right_lid_poly = [(884, 374), (928, 368), (966, 375), (970, 428), (960, 450), (900, 450), (882, 434)]
     lid_mask_l = poly_mask((FULL_H, FULL_W), left_lid_poly, feather=4.0) * head_silhouette_a * not_temple_hair
@@ -1298,7 +1661,6 @@ def main():
         )
     )
 
-    # Strictly clamp bottom of open_mouth_zone to y=496 (10px ABOVE jawline y=506!) AND keep ONLY the single closest component to (863, 476)!
     strict_mouth_zone = poly_mask((FULL_H, FULL_W), [(830, 460), (896, 460), (896, 496), (830, 496)], feather=1.5)
 
     def extract_filled_mouth_strict(src_patch_rgb, name_tag: str):
@@ -1316,7 +1678,6 @@ def main():
         final_a = cv2.GaussianBlur(m_dil.astype(np.float32) / 255.0, (5, 5), 0.8) * strict_mouth_zone
         final_a = np.where(yy >= 498, 0.0, final_a)
 
-        # Automated QA Assertion: MUST have exactly 1 connected component and ZERO pixels at y >= 498!
         nl_check, _, _, _ = cv2.connectedComponentsWithStats((final_a > 0.08).astype(np.uint8), 8)
         chin_leak = int((final_a[498:, :] > 0.01).sum())
         print(f"  [QA] {name_tag}: connected_components={nl_check - 1} (must be 1), y>=498 pixels={chin_leak} (must be 0)")
@@ -1329,7 +1690,6 @@ def main():
     manifest_layers.append(save_trimmed_layer("mouth_mid", extract_filled_mouth_strict(blink_clean, "mouth_mid"), z_index=54, group="mouth_mid", pivot=(863, 474)))
     manifest_layers.append(save_trimmed_layer("mouth_open", extract_filled_mouth_strict(happy_clean, "mouth_open"), z_index=55, group="mouth_open", pivot=(863, 473)))
 
-    # Save Independent 4-DOF Eyebrows (z=61, 62 — pure warm-burgundy ink RGB with ZERO light-skin fringe halo over bangs!)
     brow_ink_rgb = np.full((FULL_H, FULL_W, 3), [88, 28, 36], dtype=np.uint8)
     brow_l_clean_a = cv2.GaussianBlur(np.clip((brow_l_a - 0.14) / 0.72, 0.0, 1.0), (3, 3), 0.45) * 0.86
     brow_r_clean_a = cv2.GaussianBlur(np.clip((brow_r_a - 0.14) / 0.72, 0.0, 1.0), (3, 3), 0.45) * 0.86
@@ -1352,8 +1712,6 @@ def main():
         )
     )
 
-    # Front Bangs + Bangs Forehead Cast Shadow (z=58 & z=60)
-    # Clean baked-in stationary shine-through eyebrow dark strokes from base_rgb inside brow_union_zone so moving brows never leave a ghost line on bangs!
     bang_brow_ghost = ((brow_union_zone > 0.15) & (g_f < 42.0) & (r_f < 135.0)).astype(np.uint8) * 255
     bang_brow_ghost = cv2.dilate(bang_brow_ghost, kernel3, iterations=1)
     bangs_clean_base_rgb = cv2.inpaint(base_rgb, bang_brow_ghost, 5, cv2.INPAINT_TELEA)
@@ -1389,7 +1747,6 @@ def main():
 
     bangs_unp_rgb, bangs_forehead_a = unpremultiply_against_bg(bangs_clean_base_rgb, occl_browless_rgb, min_diff=16.0, full_diff=52.0)
     not_brow_stroke = 1.0 - np.clip((brow_l_a + brow_r_a) * 1.15, 0.0, 0.85)
-    # Exclude dark neutral-brown upper eyelash arch (g_f < 48 inside lash zones) from bangs_core_f so front_bangs NEVER carries a ghost upper lash over half_lid!
     is_dark_eyelash_arch = ((lash_l_zone + lash_r_zone) > 0.35) & (g_f < 52.0) & (yy > 376)
     bangs_core_f = cv2.GaussianBlur(((bangs_wine_main > 0) & (~is_dark_eyelash_arch)).astype(np.float32), (3, 3), 0.55)
     bangs_tip_a = np.maximum(bangs_core_f, bangs_forehead_a * within_2px_of_wine.astype(np.float32) * not_brow_stroke * not_upper_lash)
@@ -1425,7 +1782,6 @@ def main():
         )
     )
 
-    # Anime Translucent Temple Sweat Drop (fx_sweat_drop, z=63, rendered cleanly over right temple hair!)
     sweat_zone = poly_mask((FULL_H, FULL_W), [(956, 338), (996, 338), (996, 405), (956, 405)], feather=1.5)
     sw_diff = np.linalg.norm(pout_rgb.astype(np.float32) - base_rgb.astype(np.float32), axis=2)
     sw_cool = pout_rgb[:, :, 2].astype(np.float32) - pout_rgb[:, :, 0].astype(np.float32)
@@ -1466,8 +1822,8 @@ def main():
     manifest = {
         "id": "sophie_a17_full",
         "era": "a17_novice",
-        "version": "1A.1",
-        "name": "苏菲·诺伊恩缪勒（初代 A17 经典蓝外套 · 全身 2.5D 精修标杆版）",
+        "version": "1A.2",
+        "name": "苏菲·诺伊恩缪勒（初代 A17 经典蓝外套 · 全身 2.5D 终修标杆版）",
         "mode": "full_body",
         "canvasWidth": FULL_W,
         "canvasHeight": FULL_H,
@@ -1487,29 +1843,32 @@ def main():
             "bangsCrownY": 236.0,
             "shoulderLeft": [702.0, 608.0],
             "shoulderRight": [1026.0, 608.0],
+            "irisLeft": [IRIS_LEFT_CX, IRIS_LEFT_CY],
+            "irisRight": [IRIS_RIGHT_CX, IRIS_RIGHT_CY],
             "staffOrb": [1306.0, 314.0],
             "staffWrist": [1335.0, 752.0],
             "flaskWrist": [1265.0, 725.0],
             "flaskBulb": [1332.0, 698.0],
             "flaskMouth": [1296.0, 556.0],
+            "greetWrist": [1192.0, 706.0],
             "browLeft": [796.0, 346.0],
             "browRight": [930.0, 346.0],
         },
         "eyeSockets": {
-            "left": {"cx": 796.0, "cy": 411.0, "rx": 34.0, "ry": 30.0},
-            "right": {"cx": 928.0, "cy": 411.0, "rx": 34.0, "ry": 30.0},
+            "left": {"cx": IRIS_LEFT_CX, "cy": IRIS_LEFT_CY, "rx": IRIS_RX, "ry": IRIS_RY},
+            "right": {"cx": IRIS_RIGHT_CX, "cy": IRIS_RIGHT_CY, "rx": IRIS_RX, "ry": IRIS_RY},
         },
         "mouth": {"cx": 863.0, "cy": 476.0, "upperLipY": 470.0},
         "layers": sorted(manifest_layers, key=lambda x: x["zIndex"]),
     }
     with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
-    print(f"Exported {len(manifest_layers)} Stage 1A.1 benchmark layers to {SKIN_DIR}")
+    print(f"Exported {len(manifest_layers)} Stage 1A.2 final benchmark layers to {SKIN_DIR}")
 
     # =========================================================================
-    # OFFLINE QA COMPOSITE SHEETS (THIGH SEAM ZOOM + MOUTHS/BROWS + 5 POSES)
+    # OFFLINE QA COMPOSITE SHEETS (EXTREME GAZE + COAT/ARM SEAM + GREET & AKIMBO)
     # =========================================================================
-    print("5. Rendering Stage 1A.1 offline QA sheets (thigh seam zoom + mouths/brows + 5 poses)...")
+    print("5. Rendering Stage 1A.2 offline QA sheets...")
     loaded = {
         m["id"]: (m, Image.open(os.path.join(WORKSPACE, "web_25d", m["file"])).convert("RGBA"))
         for m in manifest["layers"]
@@ -1518,7 +1877,7 @@ def main():
     def render_qa_pose(
         title,
         action_mode="idle",
-        bg_rgba=(245, 240, 232, 255),
+        bg_rgba=(24, 26, 36, 255),
         hip_dx=0.0,
         head_dx=0.0,
         head_dy=0.0,
@@ -1527,6 +1886,7 @@ def main():
         iris_scale=1.0,
         coat_dx=0.0,
         skirt_dx=0.0,
+        arm_wave_dx=0.0,
         brow_dy=0.0,
         half_lid=0.0,
         blink=0.0,
@@ -1539,13 +1899,14 @@ def main():
     ):
         canvas = Image.new("RGBA", (FULL_W, FULL_H), bg_rgba)
 
-        def paste(lid, dx=0.0, dy=0.0, opacity=1.0, clip_eyes=False, scale=1.0):
+        def paste(lid, dx=0.0, dy=0.0, opacity=1.0, clip_eyes=False, scale=1.0, rot_deg=0.0):
             if opacity <= 0.01 or lid not in loaded:
                 return
             meta, lim = loaded[lid]
             im_use = lim
             px_off = int(round(meta["x"] + dx))
             py_off = int(round(meta["y"] + dy))
+            temp = Image.new("RGBA", (FULL_W, FULL_H), (0, 0, 0, 0))
             if abs(scale - 1.0) > 0.01:
                 nw = max(2, int(round(meta["w"] * scale)))
                 nh = max(2, int(round(meta["h"] * scale)))
@@ -1556,8 +1917,9 @@ def main():
                 arr = np.array(im_use)
                 arr[:, :, 3] = (arr[:, :, 3].astype(np.float32) * opacity).astype(np.uint8)
                 im_use = Image.fromarray(arr)
-            temp = Image.new("RGBA", (FULL_W, FULL_H), (0, 0, 0, 0))
             temp.paste(im_use, (px_off, py_off))
+            if abs(rot_deg) > 0.1:
+                temp = temp.rotate(rot_deg, resample=Image.Resampling.BICUBIC, center=(meta["pivotX"] + dx, meta["pivotY"] + dy))
             if clip_eyes:
                 em_meta, em_im = loaded["eye_clip_mask"]
                 em_full = Image.new("RGBA", (FULL_W, FULL_H), (0, 0, 0, 0))
@@ -1578,25 +1940,37 @@ def main():
         paste("whale_pendant", hip_dx + head_dx * 0.4, 0)
 
         if action_mode == "idle":
-            paste("arm_idle_left", hip_dx - coat_dx * 0.25, 0)
-            paste("arm_idle_right", hip_dx + coat_dx * 0.25, 0)
+            paste("arm_idle_left", hip_dx, 0, rot_deg=-arm_wave_dx)
+            paste("arm_idle_right", hip_dx, 0, rot_deg=arm_wave_dx)
         elif action_mode == "behind":
             paste("arm_behind_left", hip_dx, 0)
             paste("arm_behind_right", hip_dx, 0)
+        elif action_mode == "akimbo":
+            paste("arm_akimbo_upper_left", hip_dx, 0)
+            paste("arm_akimbo_upper_right", hip_dx, 0)
+        elif action_mode == "greet":
+            paste("arm_greet_left", hip_dx, 0)
+            paste("arm_greet_sleeve_right", hip_dx, 0)
         elif action_mode == "staff":
-            paste("arm_staff_left", hip_dx - coat_dx * 0.2, 0)
-            paste("arm_staff_sleeve_right", hip_dx + coat_dx * 0.15, 0)
+            paste("arm_staff_left", hip_dx, 0, rot_deg=-arm_wave_dx)
+            paste("arm_staff_sleeve_right", hip_dx, 0)
         elif action_mode == "flask":
-            paste("arm_flask_left", hip_dx - coat_dx * 0.2, 0)
-            paste("arm_flask_sleeve_right", hip_dx + coat_dx * 0.15, 0)
+            paste("arm_flask_left", hip_dx, 0)
+            paste("arm_flask_sleeve_right", hip_dx, 0)
 
         paste("coat_front_left", hip_dx - coat_dx, 0)
         paste("coat_front_right", hip_dx + coat_dx, 0)
 
-        if action_mode == "staff":
-            paste("prop_alchemy_staff", hip_dx + coat_dx * 0.15, 0)
+        if action_mode == "akimbo":
+            paste("arm_akimbo_forearm_left", hip_dx, 0)
+            paste("arm_akimbo_forearm_right", hip_dx, 0)
+        elif action_mode == "greet":
+            paste("arm_greet_hand_right", hip_dx, 0, rot_deg=arm_wave_dx)
+            paste("arm_greet_cuff_lip", hip_dx, 0)
+        elif action_mode == "staff":
+            paste("prop_alchemy_staff", hip_dx, 0)
         elif action_mode == "flask":
-            paste("prop_alchemy_flask", hip_dx + coat_dx * 0.15, 0)
+            paste("prop_alchemy_flask", hip_dx, 0)
         elif action_mode == "book":
             paste("arms_reading_book", hip_dx + head_dx * 0.2, 0)
 
@@ -1611,8 +1985,8 @@ def main():
             paste("highlight_left", head_dx + gaze_dx * 0.65, head_dy + gaze_dy * 0.65, opacity=open_vis, clip_eyes=True)
             paste("highlight_right", head_dx + gaze_dx * 0.65, head_dy + gaze_dy * 0.65, opacity=open_vis, clip_eyes=True)
             if star_eyes:
-                paste("fx_star_left", head_dx + gaze_dx * 0.75, head_dy + gaze_dy * 0.75, opacity=open_vis, clip_eyes=True)
-                paste("fx_star_right", head_dx + gaze_dx * 0.75, head_dy + gaze_dy * 0.75, opacity=open_vis, clip_eyes=True)
+                paste("fx_star_left", head_dx + gaze_dx * 0.78, head_dy + gaze_dy * 0.78, opacity=open_vis, clip_eyes=True)
+                paste("fx_star_right", head_dx + gaze_dx * 0.78, head_dy + gaze_dy * 0.78, opacity=open_vis, clip_eyes=True)
             if half_lid < 0.85:
                 paste("upper_lash_left", head_dx, head_dy, opacity=open_vis * (1.0 - half_lid))
                 paste("upper_lash_right", head_dx, head_dy, opacity=open_vis * (1.0 - half_lid))
@@ -1636,39 +2010,40 @@ def main():
             paste("fx_sweat_drop", head_dx, head_dy)
         return canvas, title
 
-    # Sheet 1: Light-background Thigh & Coat Outer Edge Stress Test (exact reproduction of user's light-bg screenshot!)
-    c_thigh_l, _ = render_qa_pose("Thigh Sway Left (-18px)", action_mode="idle", bg_rgba=(250, 245, 236, 255), hip_dx=-6, skirt_dx=-18, coat_dx=16)
-    c_thigh_r, _ = render_qa_pose("Thigh Sway Right (+18px)", action_mode="behind", bg_rgba=(250, 245, 236, 255), hip_dx=6, skirt_dx=18, coat_dx=-14)
-    thigh_qa = Image.new("RGB", (1120, 560), (240, 236, 228))
-    thigh_qa.paste(c_thigh_l.convert("RGB").crop((460, 1020, 1268, 1620)).resize((545, 540), Image.Resampling.LANCZOS), (10, 10))
-    thigh_qa.paste(c_thigh_r.convert("RGB").crop((460, 1020, 1268, 1620)).resize((545, 540), Image.Resampling.LANCZOS), (565, 10))
-    thigh_qa.save(os.path.join(SRC_DIR, "qa_thigh_hem_zoom.jpg"), quality=94)
+    # Sheet 1: Extreme Gaze (+10px / -10px) + Symmetric Catchlights + Coat/Sleeve Underarm Outward Swing (+9 deg)!
+    c_eye_r, _ = render_qa_pose("Extreme Right Gaze (+10px, 1.16x Starry)", gaze_dx=10.0, iris_scale=1.16, star_eyes=True, blush_lines=True, mouth_id="mouth_o")
+    c_eye_l, _ = render_qa_pose("Extreme Left Gaze (-10px, Symmetric Highlights)", gaze_dx=-10.0, iris_scale=1.02)
+    c_eye_mid, _ = render_qa_pose("Center Gaze (L/R Highlight & Clarity Symmetry)", gaze_dx=0.0, iris_scale=1.00)
+    eye_zoom = Image.new("RGB", (1200, 420), (20, 22, 30))
+    for idx, (canv, lbl) in enumerate([(c_eye_mid, "Center Symmetry"), (c_eye_r, "Extreme Right (+10px)"), (c_eye_l, "Extreme Left (-10px)")]):
+        crop_e = canv.convert("RGB").crop((748, 355, 980, 495)).resize((384, 380), Image.Resampling.LANCZOS)
+        dr = ImageDraw.Draw(crop_e)
+        dr.rectangle([(4, 4), (378, 28)], fill=(0, 0, 0))
+        dr.text((10, 9), lbl, fill=(150, 255, 205))
+        eye_zoom.paste(crop_e, (10 + idx * 395, 20))
+    eye_zoom.save(os.path.join(SRC_DIR, "qa_head_neck_zoom.jpg"), quality=95)
 
-    # Sheet 2: 5 Action Postures + New Expressions & Mouth Chin-Line Check
-    p_a, t_a = render_qa_pose("1. Hands Behind + Starry Excited (1.16x Iris)", action_mode="behind", bg_rgba=(24, 26, 36, 255), iris_scale=1.16, brow_dy=-5, mouth_id="mouth_o", star_eyes=True, blush_lines=True)
-    p_b, t_b = render_qa_pose("2. Alchemy Flask + Half-Moon Cat (0.80x Iris)", action_mode="flask", bg_rgba=(24, 26, 36, 255), iris_scale=0.80, half_lid=1.0, mouth_id="mouth_cat")
-    p_c, t_c = render_qa_pose("3. Rigid Staff + Speaking Mid Mouth (0 Chin Edge)", action_mode="staff", bg_rgba=(24, 26, 36, 255), mouth_id="mouth_mid")
-    p_d, t_d = render_qa_pose("4. Pout + Teardrops + Sweat + Shrunk Iris (0.76x)", action_mode="book", bg_rgba=(24, 26, 36, 255), iris_scale=0.76, brow_dy=4, mouth_id="mouth_pout", teardrops=True, sweat_drop=True)
-
-    face_qa = Image.new("RGB", (1160, 560), (20, 22, 30))
-    for idx, (canv, title) in enumerate([(p_a, t_a), (p_b, t_b), (p_c, t_c), (p_d, t_d)]):
-        fc = canv.convert("RGB").crop((700, 240, 1026, 566)).resize((278, 510), Image.Resampling.LANCZOS)
-        dr = ImageDraw.Draw(fc)
-        dr.rectangle([(4, 4), (274, 26)], fill=(0, 0, 0))
-        dr.text((8, 8), title[:34], fill=(150, 255, 205))
-        face_qa.paste(fc, (10 + idx * 287, 25))
-    face_qa.save(os.path.join(SRC_DIR, "qa_head_neck_zoom.jpg"), quality=94)
+    # Sheet 2: Coat Waist & Sleeve Outward Swing (+8 deg) + Greet Wave (+12 deg) + Akimbo Hands-on-Hips Zoom!
+    c_swing, _ = render_qa_pose("Idle Arm Outward Swing (+8 deg, 0 Waist Step/Gap)", action_mode="idle", arm_wave_dx=8.0, coat_dx=-10.0)
+    c_greet, _ = render_qa_pose("Greet Raised Hand Wave (+11 deg Wrist Wave)", action_mode="greet", arm_wave_dx=11.0)
+    c_akimbo, _ = render_qa_pose("Akimbo Hands-on-Hips (Clean Elbow Triangles)", action_mode="akimbo")
+    c_staff, _ = render_qa_pose("Staff Left Arm Outward (+7 deg, Smooth Coat)", action_mode="staff", arm_wave_dx=7.0)
 
     panel_w, panel_h = 460, 614
     sheet = Image.new("RGB", (panel_w * 2, panel_h * 2), (18, 20, 28))
-    for idx, (canv, title) in enumerate([(p_a, t_a), (p_b, t_b), (p_c, t_c), (p_d, t_d)]):
+    for idx, (canv, title) in enumerate([
+        (c_greet, "1. Raised Hand Wave (Greet +11 deg)"),
+        (c_akimbo, "2. Hands-on-Hips (Akimbo)"),
+        (c_swing, "3. Outward Arm Swing (0 Coat Step/Gap)"),
+        (c_staff, "4. Staff Pose (Smooth Coat Waist)"),
+    ]):
         thumb = canv.convert("RGB").resize((panel_w, panel_h), Image.Resampling.LANCZOS)
         dr = ImageDraw.Draw(thumb)
         dr.rectangle([(8, 8), (448, 32)], fill=(0, 0, 0))
         dr.text((14, 13), title, fill=(140, 255, 200))
         sheet.paste(thumb, ((idx % 2) * panel_w, (idx // 2) * panel_h))
-    sheet.save(os.path.join(SRC_DIR, "qa_full_a17_states.jpg"), quality=93)
-    print("Saved qa_thigh_hem_zoom.jpg, qa_head_neck_zoom.jpg, and qa_full_a17_states.jpg!")
+    sheet.save(os.path.join(SRC_DIR, "qa_full_a17_states.jpg"), quality=94)
+    print("Saved Stage 1A.2 QA zoom sheets!")
 
 
 if __name__ == "__main__":
