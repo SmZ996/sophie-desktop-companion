@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:;"
+  />
+  <title>苏菲 A17 全身 2.5D 动态预览沙盒 · 炼金小动作与闪现巡游 (Stage 1A)</title>
+  <link rel="stylesheet" href="style.css?v=5" />
+</head>
+<body data-bg="night">
+  <main class="stage-wrap" id="stageWrap">
+    <canvas id="glCanvas" aria-label="苏菲 WebGL2 全身 2.5D 实时渲染画布"></canvas>
+    <canvas id="fxCanvas" aria-hidden="true"></canvas>
+
+    <!-- 角色台词试讲气泡（自动跟随苏菲水平闪现位置） -->
+    <div class="speech-bubble" id="speechBubble" hidden>
+      <span class="speech-speaker">苏菲 · 初代新手期</span>
+      <p class="speech-text" id="speechText"></p>
+    </div>
+
+    <!-- 左上角轻量画布状态条 -->
+    <div class="hud-bar" id="hudBar">
+      <span class="hud-dot"></span>
+      <span id="hudFps">60 FPS</span>
+      <span class="hud-sep">·</span>
+      <span id="hudModeLabel">状态：常态站立</span>
+      <span class="hud-sep">·</span>
+      <span id="hudHitZone">悬停部位：画布外</span>
+    </div>
+
+    <!-- 折叠开关 -->
+    <button type="button" class="panel-toggle" id="panelToggle" aria-expanded="true" aria-controls="controlPanel">
+      收起控制台
+    </button>
+
+    <!-- 右侧炼金手账风控制台 -->
+    <aside class="control-panel" id="controlPanel" aria-label="全身 2.5D 炼金动作与闪现调试面板">
+      <header class="panel-header">
+        <div>
+          <h1 class="panel-title">苏菲 A17 · 全身 2.5D 沙盒</h1>
+          <p class="panel-sub">Stage 1A · 六关节全身骨骼 · 炼金动作与闪现位移</p>
+        </div>
+      </header>
+
+      <section class="panel-section alchemy-box">
+        <div class="section-head">
+          <h2>炼金小动作 &amp; 闪现巡游</h2>
+          <span class="val-badge" id="roamSlotBadge">位置：中央</span>
+        </div>
+        <div class="chip-grid" id="actionModeGroup" role="group" aria-label="炼金姿态模式">
+          <button type="button" class="chip is-active" data-mode="idle">常态站姿</button>
+          <button type="button" class="chip" data-mode="staff">挥舞魔法杖</button>
+          <button type="button" class="chip" data-mode="book">翻看配方书</button>
+        </div>
+        <div class="btn-row btn-row-equal">
+          <button type="button" class="btn-primary" id="btnBlinkTeleport">✦ 挥杖炼金闪现横移</button>
+          <button type="button" class="btn-secondary" id="btnWaveFlourish">单次挥杖星屑</button>
+        </div>
+        <div class="toggle-row">
+          <label class="check-label" title="开启后苏菲会像在桌面上一样，自主交替翻看配方书、挥舞法杖并在左/中/右位置间炼金闪现溜达">
+            <input type="checkbox" id="chkAutoRoam" />
+            <span>桌面自主活动预演（翻书 + 挥杖闪现巡游）</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>表情切换</h2>
+          <span class="section-hint">点击头顶、脸颊、吊坠、法杖或裙摆均可互动</span>
+        </div>
+        <div class="chip-grid" id="expressionGroup" role="group" aria-label="表情预设">
+          <button type="button" class="chip is-active" data-exp="normal">常态微笑</button>
+          <button type="button" class="chip" data-exp="happy">开心笑眼</button>
+          <button type="button" class="chip" data-exp="wink">俏皮眨眼</button>
+          <button type="button" class="chip" data-exp="calm">温柔闭眼</button>
+          <button type="button" class="chip" data-exp="shy">害羞微红</button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>身体微动作演出</h2>
+        </div>
+        <div class="chip-grid" id="motionGroup" role="group" aria-label="动作演出">
+          <button type="button" class="chip chip-action" data-motion="greet">招手点头</button>
+          <button type="button" class="chip chip-action" data-motion="tilt">好奇歪头</button>
+          <button type="button" class="chip chip-action" data-motion="bounce">屈膝轻跳</button>
+          <button type="button" class="chip chip-action" data-motion="headpat">摸头害羞</button>
+          <button type="button" class="chip chip-action" id="btnForceBlink">单次眨眼</button>
+          <button type="button" class="chip chip-action" id="btnResetCamera">重置镜头</button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>三段口型同步测试</h2>
+          <span class="val-badge" id="mouthValLabel">0.00</span>
+        </div>
+        <label class="slider-row" for="sliderMouth">
+          <span>张嘴幅度</span>
+          <input type="range" id="sliderMouth" min="0" max="1" step="0.01" value="0" />
+        </label>
+        <div class="btn-row">
+          <button type="button" class="btn-primary" id="btnSpeakDemo">试讲炼金台词（含音色与口型）</button>
+          <label class="btn-secondary file-btn">
+            导入音频驱动
+            <input type="file" id="audioFileInput" accept="audio/*" hidden />
+          </label>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>2.5D 物理与镜头调校</h2>
+        </div>
+        <label class="slider-row" for="sliderParallax">
+          <span>转体立体幅度</span>
+          <input type="range" id="sliderParallax" min="0" max="1.8" step="0.05" value="1.0" />
+        </label>
+        <label class="slider-row" for="sliderPhysics">
+          <span>衣摆发丝弹性</span>
+          <input type="range" id="sliderPhysics" min="0" max="2.0" step="0.05" value="1.0" />
+        </label>
+        <label class="slider-row" for="sliderWind">
+          <span>工坊微风吹拂</span>
+          <input type="range" id="sliderWind" min="0" max="1.5" step="0.05" value="0.35" />
+        </label>
+        <div class="toggle-row">
+          <label class="check-label">
+            <input type="checkbox" id="chkAutoGaze" checked />
+            <span>鼠标视线追踪</span>
+          </label>
+          <label class="check-label">
+            <input type="checkbox" id="chkAutoBlink" checked />
+            <span>自然随机眨眼</span>
+          </label>
+          <label class="check-label">
+            <input type="checkbox" id="chkCloseup" />
+            <span>半身特写机位</span>
+          </label>
+          <label class="check-label">
+            <input type="checkbox" id="chkWireframe" />
+            <span>显示变形网格</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel-section kys-lab-box">
+        <div class="section-head">
+          <h2>KYS 微演出实验对比</h2>
+          <span class="val-badge" id="kysBadge">全开</span>
+        </div>
+        <div class="toggle-row">
+          <label class="check-label" title="包含：闭眼眉降颊升、睁眼瞳孔下落、眼皮随视线低垂、停顿瞳孔微颤、睫毛分束轻颤">
+            <input type="checkbox" id="chkKysEye" checked />
+            <span>五项活人眼微演出</span>
+          </label>
+          <label class="check-label" title="使用大香蕉生成的全身灰度深度图驱动面部、胸腔、外套与裙褶 2.5D 浮雕视差">
+            <input type="checkbox" id="chkKysDepth" checked />
+            <span>AI 全身深度浮雕</span>
+          </label>
+          <label class="check-label" title="放慢到 0.35 倍速，方便看清眨眼肌肉、挥杖星屑与闪现落地裙摆回弹">
+            <input type="checkbox" id="chkSlowMo" />
+            <span>0.35x 慢放看细节</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>底色验边环境</h2>
+        </div>
+        <div class="chip-grid chip-grid-3" id="bgGroup" role="group" aria-label="背景切换">
+          <button type="button" class="chip is-active" data-bg="night">深色验灰白边</button>
+          <button type="button" class="chip" data-bg="atelier">工坊羊皮纸</button>
+          <button type="button" class="chip" data-bg="checker">透明穿透格</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="sophie25d.js?v=5"></script>
+</body>
+</html>

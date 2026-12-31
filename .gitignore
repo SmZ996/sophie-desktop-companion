@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Node / Electron / WebView2 build outputs
+node_modules/
+dist/
+out/
+release/
+*.tsbuildinfo
+
+# Secrets & local runtime config
+.env
+.env.*
+!.env.example
+config/*.local.*
+pet_state.json
+
+# Local runtime databases & logs
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+/logs/
+*.log
+
+# Transient QA & diagnostic grid scratch images (keep AI source plates in build_tmp/)
+build_tmp/grid_*.png
+build_tmp/zoom_*.png
+build_tmp/qa_*.png
+build_tmp/compare_*.png
+build_tmp/*_sheet.jpg
+build_tmp/a17_full/diag_*.jpg
+build_tmp/a17_full/qa_*.jpg
+
+# OS & editor artifacts
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
