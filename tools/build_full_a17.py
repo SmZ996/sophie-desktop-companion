@@ -105,9 +105,9 @@ def extract_clean_fg(
     dist = np.linalg.norm(rgb_f - bg[None, None, :], axis=2)
     cool_bias = rgb_f[:, :, 2] - rgb_f[:, :, 0]  # bg has B - R ~ +11
 
-    bg_cand = (dist < 17.5) & (cool_bias > 2.0)
+    bg_cand = (dist < 18.0) & (cool_bias > 1.8)
     bg_u8 = bg_cand.astype(np.uint8)
-    _, lbls = cv2.connectedComponents(bg_u8, connectivity=8)
+    nl_bg, lbls, stats_bg, _ = cv2.connectedComponentsWithStats(bg_u8, connectivity=8)
 
     border_labels = set()
     border_labels.update(np.unique(lbls[0, :]).tolist())
@@ -119,44 +119,76 @@ def extract_clean_fg(
     is_bg = np.isin(lbls, list(border_labels))
 
     yy, xx = np.mgrid[0:h, 0:w]
+    pocket_mask = np.zeros((h, w), dtype=bool)
     if punch_hair_holes:
         hair_pocket = (yy >= 290) & (yy <= 560) & (xx >= 540) & (xx <= 1060) & (dist < 11.5) & (cool_bias > 5.5)
         is_bg = is_bg | hair_pocket
+        pocket_mask = pocket_mask | hair_pocket
 
     if punch_staff_holes:
         staff_pocket = (xx >= 1030) & (xx <= 1385) & (yy >= 448) & (yy <= 820) & (dist < 10.5) & (cool_bias > 6.5)
         is_bg = is_bg | staff_pocket
+        pocket_mask = pocket_mask | staff_pocket
 
     if punch_elbow_holes:
-        # Punch enclosed #E2E6EC background triangles formed by bent elbows (akimbo < > or raised wave arm!)
-        elbow_pocket = (
+        # Punch ALL enclosed #E2E6EC background pockets trapped inside bent elbows (< >) or narrow sleeve-to-coat waist slits (y=540..1145)
+        enclosed_elbow_labels = []
+        for cc_i in range(1, nl_bg):
+            if cc_i in border_labels:
+                continue
+            x0_c, y0_c, w_c, h_c, area_c = stats_bg[cc_i]
+            if area_c < 12:
+                continue
+            in_y = (y0_c >= 540) and (y0_c + h_c <= 1145)
+            in_lr = ((x0_c >= 500) and (x0_c + w_c <= 752)) or ((x0_c >= 976) and (x0_c + w_c <= 1228))
+            if in_y and in_lr and float(dist[lbls == cc_i].min()) < 8.0:
+                enclosed_elbow_labels.append(cc_i)
+        if enclosed_elbow_labels:
+            cc_mask = np.isin(lbls, enclosed_elbow_labels)
+            is_bg = is_bg | cc_mask
+            pocket_mask = pocket_mask | cc_mask
+        elbow_tip_fallback = (
             (yy >= 560)
-            & (yy <= 940)
-            & (((xx >= 520) & (xx <= 745)) | ((xx >= 983) & (xx <= 1220)))
-            & (dist < 14.5)
-            & (cool_bias > 4.5)
+            & (yy <= 1125)
+            & (((xx >= 520) & (xx <= 745)) | ((xx >= 983) & (xx <= 1215)))
+            & (dist < 13.5)
+            & (cool_bias > 5.0)
         )
-        is_bg = is_bg | elbow_pocket
+        is_bg = is_bg | elbow_tip_fallback
+        pocket_mask = pocket_mask | elbow_tip_fallback
+        # Also trim 1-2px Lanczos-brightened cool-white halo pixels hugging the narrow enclosed slit border
+        if np.any(pocket_mask):
+            pocket_rim_1px = (
+                cv2.dilate(pocket_mask.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
+            ) & (~is_bg)
+            bright_slit_halo = pocket_rim_1px & (rgb_f.min(axis=2) > 168.0) & (cool_bias > 1.5)
+            is_bg = is_bg | bright_slit_halo
+            pocket_mask = pocket_mask | bright_slit_halo
 
     bg_dil2 = cv2.dilate(is_bg.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
     rim_zone = bg_dil2 & (~is_bg)
+    pocket_rim_zone = (
+        cv2.dilate(pocket_mask.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=1) > 0
+    ) & (~is_bg) if np.any(pocket_mask) else np.zeros((h, w), dtype=bool)
 
     raw_a = (~is_bg).astype(np.float32)
     rim_ramp = np.clip((dist - 6.5) / 22.0, 0.0, 1.0)
-    alpha = np.where(rim_zone, np.minimum(raw_a, rim_ramp), raw_a)
+    pocket_cool_halo = pocket_rim_zone & (rgb_f.min(axis=2) > 135.0) & (cool_bias > 0.0)
+    rim_ramp = np.where(pocket_cool_halo, np.minimum(rim_ramp, np.clip((dist - 16.0) / 28.0, 0.0, 1.0) * 0.35), rim_ramp)
+    alpha = np.where(rim_zone | pocket_cool_halo, np.minimum(raw_a, rim_ramp), raw_a)
     alpha = cv2.GaussianBlur(alpha, (3, 3), 0.52)
-    alpha = np.where(is_bg & (dist < 9.0), 0.0, alpha)
+    alpha = np.where(is_bg & ((dist < 9.0) | pocket_mask), 0.0, alpha)
 
-    fg_bin = (alpha > 0.75).astype(np.uint8) * 255
-    eroded = cv2.erode(fg_bin, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
+    fg_bin = ((alpha > 0.75) & (~pocket_cool_halo)).astype(np.uint8) * 255
+    eroded = cv2.erode(fg_bin, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=1) > 0
     _, nearest_idx = distance_transform_edt(~eroded, return_indices=True)
     interior_rgb = rgb_f[nearest_idx[0], nearest_idx[1]]
 
     safe_a = np.maximum(alpha[:, :, None], 0.25)
     unpremult = np.clip((rgb_f - (1.0 - alpha[:, :, None]) * bg[None, None, :]) / safe_a, 0.0, 255.0)
-    clean_rim_rgb = 0.55 * unpremult + 0.45 * interior_rgb
+    clean_rim_rgb = np.where(pocket_rim_zone[:, :, None], 0.20 * unpremult + 0.80 * interior_rgb, 0.55 * unpremult + 0.45 * interior_rgb)
 
-    decontam_rgb = np.where((alpha[:, :, None] > 0.01) & (alpha[:, :, None] < 0.94), clean_rim_rgb, rgb_f)
+    decontam_rgb = np.where(((alpha[:, :, None] > 0.01) & (alpha[:, :, None] < 0.94)) | pocket_rim_zone[:, :, None], clean_rim_rgb, rgb_f)
     decontam_u8 = np.clip(decontam_rgb, 0, 255).astype(np.uint8)
     sanitized_rgb = fill_transparent_rgb_nearest(decontam_u8, alpha)
     return sanitized_rgb, alpha
@@ -329,13 +361,13 @@ def main():
     pout_full_raw = embed_head_664(hpout_664)
 
     print("3. Running background de-fringing & hidden-RGB sanitization...")
-    base_rgb, base_a = extract_clean_fg(master_fused, punch_hair_holes=True)
+    base_rgb, base_a = extract_clean_fg(master_fused, punch_hair_holes=True, punch_elbow_holes=True)
     peel1_rgb, peel1_a = extract_clean_fg(peel1_2x, punch_hair_holes=True)
     peel2_rgb, peel2_a = extract_clean_fg(peel2_2x, punch_hair_holes=True)
-    staff_rgb, staff_a = extract_clean_fg(staff_2x, punch_hair_holes=True, punch_staff_holes=True)
-    book_rgb, book_a = extract_clean_fg(book_2x, punch_hair_holes=True)
-    flask_rgb, flask_a = extract_clean_fg(flask_2x, punch_hair_holes=True, punch_staff_holes=True)
-    behind_rgb, behind_a = extract_clean_fg(behind_2x, punch_hair_holes=True)
+    staff_rgb, staff_a = extract_clean_fg(staff_2x, punch_hair_holes=True, punch_staff_holes=True, punch_elbow_holes=True)
+    book_rgb, book_a = extract_clean_fg(book_2x, punch_hair_holes=True, punch_elbow_holes=True)
+    flask_rgb, flask_a = extract_clean_fg(flask_2x, punch_hair_holes=True, punch_staff_holes=True, punch_elbow_holes=True)
+    behind_rgb, behind_a = extract_clean_fg(behind_2x, punch_hair_holes=True, punch_elbow_holes=True)
     greet_rgb, greet_a = extract_clean_fg(greet_2x, punch_hair_holes=True, punch_staff_holes=True, punch_elbow_holes=True)
     akimbo_rgb, akimbo_a = extract_clean_fg(akimbo_2x, punch_hair_holes=True, punch_elbow_holes=True)
 
@@ -565,13 +597,15 @@ def main():
             (938, 545),
             (994, 574),
             (1002, 706),
-            (1055, 735),
-            (1055, 945),
+            (1004, 775),
+            (1014, 865),
+            (1036, 945),
             (920, 992),
             (864, 962),
             (808, 992),
-            (673, 945),
-            (673, 735),
+            (692, 945),
+            (714, 865),
+            (724, 775),
             (726, 706),
             (734, 574),
             (790, 545),
@@ -688,16 +722,32 @@ def main():
         0.5,
     )
 
+    # Guardrail 9: Any synthetic shoulder overlap tab (z=22,23) MUST stay strictly inside an eroded interior of coat_panels_union (z=25,26)
+    # and strictly above y<=698 (where capeW === 0 in sophie25d.js), so 0 synthetic teal pixels EVER protrude into open underarm/elbow air!
+    coat_tab_guard = cv2.GaussianBlur(
+        (
+            cv2.erode(
+                (coat_panels_union > 0.88).astype(np.uint8) * 255,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)),
+                iterations=1,
+            )
+            > 0
+        ).astype(np.float32),
+        (5, 5),
+        1.0,
+    )
+
     def build_arm_with_shoulder_tab(src_rgb, src_a, zone_mask, is_left: bool):
         vis_a = src_a * zone_mask
-        # Generous inner shoulder & underarm overlap tab tucked behind coat_front_left/right (z=25,26) so waving NEVER opens a gap!
         if is_left:
-            tab_pts = [(684, 584), (732, 594), (736, 868), (694, 868)]
-            sample_box = src_rgb[650:745, 635:680]
+            tab_pts = [(714, 586), (758, 594), (756, 698), (722, 698)]
+            sample_box = src_rgb[615:700, 640:685]
         else:
-            tab_pts = [(996, 594), (1044, 584), (1034, 868), (992, 868)]
-            sample_box = src_rgb[650:745, 1048:1093]
-        tab_poly = poly_mask((FULL_H, FULL_W), tab_pts, feather=4.5)
+            tab_pts = [(970, 594), (1014, 586), (1006, 698), (972, 698)]
+            sample_box = src_rgb[615:700, 1043:1088]
+        tab_poly = poly_mask((FULL_H, FULL_W), tab_pts, feather=3.5) * coat_tab_guard
+        leaked_tab_px = int(((tab_poly > 0.005) & (coat_panels_union < 0.85)).sum())
+        assert leaked_tab_px == 0, f"Synthetic shoulder tab leaked {leaked_tab_px}px outside coat front panel!"
         teal_med = np.median(sample_box.reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
         arm_rgb = np.where((vis_a[:, :, None] < 0.45) & (tab_poly[:, :, None] > 0.05), teal_med[None, None, :], src_rgb)
         total_a = np.maximum(vis_a, tab_poly * 0.97 * (yy >= 584).astype(np.float32))
@@ -798,12 +848,12 @@ def main():
 
     ak_upper_l_zone = poly_mask(
         (FULL_H, FULL_W),
-        [(440, 565), (698, 578), (710, 650), (708, 760), (440, 760)],
+        [(440, 565), (698, 578), (708, 650), (704, 742), (622, 770), (440, 765)],
         feather=2.0,
     ) * (1.0 - coat_panels_union * 0.92)
     ak_upper_r_zone = poly_mask(
         (FULL_H, FULL_W),
-        [(1030, 578), (1288, 565), (1288, 760), (1020, 760), (1018, 650)],
+        [(1030, 578), (1288, 565), (1288, 765), (1106, 770), (1024, 742), (1020, 650)],
         feather=2.0,
     ) * (1.0 - coat_panels_union * 0.92)
 
@@ -828,31 +878,66 @@ def main():
         )
     )
 
+    body_overlap_guard = (
+        cv2.dilate(
+            ((coat_panels_union + torso_a + skirt_a) > 0.12).astype(np.uint8) * 255,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)),
+            iterations=1,
+        )
+        > 0
+    )
+
     def extract_akimbo_forearm(is_left: bool):
         if is_left:
+            # Follow natural inner elbow crease at y=722..778 (since enclosed #E2E6EC pocket is already alpha=0!), staying >20px clear of coat outer edge at y=755..884!
             f_box = poly_mask(
                 (FULL_H, FULL_W),
-                [(445, 722), (705, 722), (776, 875), (776, 1028), (545, 1028), (445, 925)],
+                [(445, 722), (684, 722), (682, 748), (636, 782), (636, 862), (682, 886), (772, 892), (772, 1012), (662, 1006), (540, 1028), (445, 925)],
                 feather=1.2,
             )
-            outside_coat = (coat_panels_union < 0.25) & (xx < 712)
+            cuff_x_ok = xx <= 674
         else:
             f_box = poly_mask(
                 (FULL_H, FULL_W),
-                [(1023, 722), (1283, 722), (1283, 925), (1183, 1028), (952, 1028), (952, 875)],
+                [(1044, 722), (1283, 722), (1283, 925), (1188, 1028), (1066, 1006), (956, 1012), (956, 892), (1046, 886), (1092, 862), (1092, 782), (1046, 748)],
                 feather=1.2,
             )
-            outside_coat = (coat_panels_union < 0.25) & (xx > 1016)
+            cuff_x_ok = xx >= 1054
 
         ak_r = akimbo_rgb[:, :, 0].astype(np.float32)
         ak_g = akimbo_rgb[:, :, 1].astype(np.float32)
         ak_b = akimbo_rgb[:, :, 2].astype(np.float32)
-        is_cuff_or_skin = (
-            (np.minimum(np.minimum(ak_r, ak_g), ak_b) > 175.0)
-            | ((ak_r > 195.0) & (ak_g > 150.0) & ((ak_r - ak_b) > 18.0))
+        is_red_skirt_px = ((ak_r - ak_g) > 54.0) & (ak_g < 108.0)
+        is_teal_coat_px = (ak_b > ak_r + 12.0) & (ak_g > ak_r + 4.0)
+        is_gold_btn_px = (ak_r > 165.0) & (ak_g > 130.0) & (ak_b < 120.0) & ((ak_g - ak_b) > 32.0)
+
+        is_hand_skin = (
+            (yy >= 884)
+            & (yy <= 1010)
+            & (ak_r > 202.0)
+            & (ak_g > 152.0)
+            & ((ak_r - ak_b) > 16.0)
+            & ((ak_r - ak_g) > 12.0)
+            & (~is_red_skirt_px)
+            & (~is_gold_btn_px)
         )
-        core = (f_box > 0.25) & (akimbo_a > 0.25) & (outside_coat | (diff_akimbo > 16.5) | is_cuff_or_skin)
-        core_u8 = cv2.morphologyEx(core.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel5)
+        # Include 2px dark finger ink contour tightly hugging porcelain hand skin (excluding red skirt, teal coat & gold coat buttons)
+        hand_with_ink = (
+            cv2.dilate((is_hand_skin & (f_box > 0.2)).astype(np.uint8) * 255, kernel5, iterations=1) > 0
+        ) & (~is_red_skirt_px) & (~is_teal_coat_px) & (~is_gold_btn_px) & ((diff_akimbo > 14.0) | is_hand_skin)
+
+        is_white_cuff = (
+            cuff_x_ok
+            & (yy >= 820)
+            & (yy <= 1022)
+            & (np.minimum(np.minimum(ak_r, ak_g), ak_b) > 176.0)
+            & ((ak_r - ak_b) < 26.0)
+        )
+
+        outside_body = (~body_overlap_guard) & (akimbo_a > 0.25)
+        over_body = body_overlap_guard & (akimbo_a > 0.25) & (hand_with_ink | is_white_cuff)
+        core = (f_box > 0.25) & (outside_body | over_body)
+        core_u8 = cv2.morphologyEx(core.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel3)
         fa = keep_largest_cc(core_u8.astype(np.float32) / 255.0, min_area=1800) * akimbo_a
         # Smooth top join at y=724..748 over arm_akimbo_upper_*
         top_ramp = np.clip((yy - 722.0) / 18.0, 0.0, 1.0)
@@ -930,7 +1015,7 @@ def main():
     ) * (1.0 - coat_panels_union * 0.95)
     cuff_inner_shade = np.median(greet_rgb[725:765, 1218:1255].reshape(-1, 3).astype(np.float32), axis=0).astype(np.uint8)
     greet_sleeve_src_rgb = np.where((hand_vis_a[:, :, None] > 0.25) & (yy[:, :, None] > 655), cuff_inner_shade[None, None, :], greet_rgb)
-    greet_sleeve_clean_a = greet_a * greet_sleeve_zone * (1.0 - hand_vis_a * (yy < 685).astype(np.float32))
+    greet_sleeve_clean_a = greet_a * greet_sleeve_zone * (1.0 - hand_vis_a * (yy < 702).astype(np.float32))
     greet_sleeve_rgba = build_arm_with_shoulder_tab(greet_sleeve_src_rgb, greet_sleeve_clean_a, np.ones((FULL_H, FULL_W), dtype=np.float32), is_left=False)
 
     # Front folded white cuff collar lip (z=28, sits OVER the waving wrist tab for true 3D sleeve opening!)
@@ -2043,7 +2128,39 @@ def main():
         dr.text((14, 13), title, fill=(140, 255, 200))
         sheet.paste(thumb, ((idx % 2) * panel_w, (idx // 2) * panel_h))
     sheet.save(os.path.join(SRC_DIR, "qa_full_a17_states.jpg"), quality=94)
-    print("Saved Stage 1A.2 QA zoom sheets!")
+
+    # Sheet 3 (Guardrail 9): Sky-Blue (#9BBAD7) Underarm & Elbow Hollow Verification + Automated Zero-Ghost Assertion!
+    sky_bg = (155, 186, 215, 255)
+    c_sky_akimbo, _ = render_qa_pose("Sky-Blue Akimbo Elbow Hollow", action_mode="akimbo", bg_rgba=sky_bg)
+    c_sky_greet, _ = render_qa_pose("Sky-Blue Greet Wave (+11 deg)", action_mode="greet", arm_wave_dx=11.0, bg_rgba=sky_bg)
+    c_sky_staff, _ = render_qa_pose("Sky-Blue Staff (+7 deg Swing)", action_mode="staff", arm_wave_dx=7.0, bg_rgba=sky_bg)
+    c_sky_flask, _ = render_qa_pose("Sky-Blue Flask Pose", action_mode="flask", bg_rgba=sky_bg)
+
+    ak_arr = np.array(c_sky_akimbo.convert("RGB")).astype(np.float32)
+    sky_ref = np.array([155.0, 186.0, 215.0], dtype=np.float32)
+    # Probe interior of left & right open elbow triangles (x=650..686, y=782..855 and x=1042..1078, y=782..855)
+    hole_l_diff = np.linalg.norm(ak_arr[782:855, 650:686] - sky_ref[None, None, :], axis=2)
+    hole_r_diff = np.linalg.norm(ak_arr[782:855, 1042:1078] - sky_ref[None, None, :], axis=2)
+    ghost_px_l = int((hole_l_diff > 1.5).sum())
+    ghost_px_r = int((hole_r_diff > 1.5).sum())
+    print(f"  [QA] Sky-blue akimbo elbow hollow ghost pixels: L={ghost_px_l}, R={ghost_px_r} (must be 0, 0)")
+    assert ghost_px_l == 0 and ghost_px_r == 0, f"Akimbo elbow hollow still has ghost pixels: L={ghost_px_l}, R={ghost_px_r}!"
+
+    sky_sheet = Image.new("RGB", (600 * 2, 540 * 2), (155, 186, 215))
+    for idx, (canv, lbl) in enumerate([
+        (c_sky_akimbo, "1. Akimbo on Sky-Blue (0 Teal Pillar / 0 White Rim)"),
+        (c_sky_greet, "2. Greet Wave (+11 deg) on Sky-Blue"),
+        (c_sky_staff, "3. Staff (+7 deg Swing) on Sky-Blue"),
+        (c_sky_flask, "4. Flask Pose on Sky-Blue"),
+    ]):
+        # Zoom directly onto shoulders, underarms, elbows, waist & cuffs (x=420..1308, y=520..1320)
+        z_crop = canv.convert("RGB").crop((420, 520, 1308, 1320)).resize((600, 540), Image.Resampling.LANCZOS)
+        dr = ImageDraw.Draw(z_crop)
+        dr.rectangle([(8, 8), (588, 34)], fill=(18, 24, 34))
+        dr.text((14, 14), lbl, fill=(140, 255, 205))
+        sky_sheet.paste(z_crop, ((idx % 2) * 600, (idx // 2) * 540))
+    sky_sheet.save(os.path.join(SRC_DIR, "qa_skyblue_underarm_check.jpg"), quality=95)
+    print("Saved Stage 1A.2 + Sky-Blue Underarm QA zoom sheets!")
 
 
 if __name__ == "__main__":

@@ -483,7 +483,7 @@
         this.layers.set(item.meta.id, item);
       }
 
-      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=7";
+      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=12";
       await this._loadDepthMap(depthUrl);
       this.resize();
     }
@@ -612,7 +612,7 @@
           });
         };
         img.onerror = () => reject(new Error("图层加载失败: " + meta.file));
-        img.src = meta.file + "?v=7";
+        img.src = meta.file + "?v=12";
       });
     }
 
@@ -2923,7 +2923,7 @@
     };
 
     try {
-      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=9");
+      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=12");
       engine.start();
       syncBubblePosition();
       syncPupilLabel();

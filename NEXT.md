@@ -8,11 +8,11 @@
 - **Stage 1A（`A17` 等比全身初版打样）**：`已完成并存档（tag: stage1a-v1-checkpoint）`
 - **Stage 1A.1 / 1A.2（`A17` 全身终修标杆版 + 模块化动作插件机制）**：`已完成（driver-accepted，tag: stage1a.2-driver-accepted）`
 - **Stage 1B（`A17` 同款二头身 Q 版多姿态资产 + WebGL2 连续网格果冻弹簧物理 + 本体↔Q版变身沙盒）**：`已完成（driver-accepted，tag: stage1b-dual-form-chibi）`
-- **Stage 1C（Windows 无焦点透明穿透悬浮宿主 + 全桌面炼金闪现巡游 + 真实窗口顶边自动吸附 · First Playable 首版闭环）**：`已实装并通过自动化与真实宿主冒烟核验，等待驾驶员桌面实机试用验收（tag: stage1c-first-playable）`
-  - **GitHub 私有仓库**：https://github.com/SmZ996/sophie-desktop-companion （`isPrivate: true`，分支 `main`，最新检查点标签 `stage1c-first-playable`）；
+- **Stage 1C / 1C.1（Windows 无焦点透明穿透悬浮宿主 + 全桌面炼金闪现巡游 + 真实窗口顶边自动吸附 + 浅色桌面壁纸腋下/手肘镂空精修 · First Playable 首版闭环）**：`桌面核心功能经驾驶员实机验证正常，已完成腋下/手肘镂空三项根因修复与天蓝底零残影核验（?v=12）`
+  - **GitHub 私有仓库**：https://github.com/SmZ996/sophie-desktop-companion （`isPrivate: true`，分支 `main`）；
   - **一键启动入口**：
-    - 桌面悬浮陪伴模式：双击根目录 [`启动苏菲桌面陪伴.bat`](启动苏菲桌面陪伴.bat)（已内置清除 IDE 终端 `ELECTRON_RUN_AS_NODE` 保护，无论从资源管理器双击还是终端运行均可正常拉起）；
-    - 网页调试沙盒模式：双击根目录 [`启动2.5D预览.bat`](启动2.5D预览.bat)（`?v=11` 完整保留网页端沙盒与验边对照功能）。
+    - 桌面悬浮陪伴模式：双击根目录 [`启动苏菲桌面陪伴.bat`](启动苏菲桌面陪伴.bat)（已内置清除 IDE 终端 `ELECTRON_RUN_AS_NODE` 保护，加载最新 `?v=12` 净边图层）；
+    - 网页调试沙盒模式：双击根目录 [`启动2.5D预览.bat`](启动2.5D预览.bat)（`?v=12` 完整保留网页端沙盒与验边对照功能）。
   - **`Stage 1C` 落地交付物（`desktop_host/` + `web_25d/` 双端打通）**：
     1. **永久无焦点透明穿透桌面悬浮窗（`desktop_host/main.js` + `preload.js` + `win32_helper.py` + `win32_bridge.js`）**：
        - `focusable: false` + `showInactive()` + `WS_POPUP` 剥离标题栏位 + `PatBlt(BLACKNESS)` 32 位零 Alpha GDI 表面清扫，彻底根除 Win11 顶部幽灵白条，启动与点击拖拽全程零抢当前打字/游戏窗口焦点；
@@ -31,7 +31,7 @@
   - **自动化与真实宿主核验证据**：
     - `node --check` 全部 6 份宿主与渲染脚本零语法错误；
     - 真实外部 Win32 测试窗口端到端校验：`EnumWindows` 准确识别 DWM 真实可视边框，`MoveWindow(+90, +50)` 触发 `60Hz` `perch_rect` 零误差同步跟随，`ShowWindow(SW_MINIMIZE)` 立即触发 `perch_lost (reason: "minimized")` 自动脱附；
-    - 真实 Electron 35.7.5 桌面宿主 `--smoke-test` 实机校验：`EXIT_CODE=0`，启动前后 `GetForegroundWindow()` 句柄 `100%` 不变（零抢焦点），`58` 层全身 + `16` 层 Q 版 WebGL2 全透明加载（`rgba(0,0,0,0)`），左上透明角 `(8,8)` `ignore: true` 穿透、角色中心 `overCharacter: true` 命中、双形态变身、跨桌面星光闪现位移与右缘考拉吸附全部通过，退出后后台进程零残留。
+    - 真实 Electron 35.7.5 桌面宿主 `--smoke-test` 实机校验（`?v=12`）：`EXIT_CODE=0`，启动前后 `GetForegroundWindow()` 句柄 `100%` 不变（零抢焦点），`58` 层全身 + `16` 层 Q 版 WebGL2 全透明加载（`rgba(0,0,0,0)`），天蓝底 `#9BBAD7` 双手叉腰手肘镂空区 `L=0, R=0` 零残影、人工肩部补片外溢 `0px`，退出后后台进程零残留；九大避坑铁律与 8 项交付前必查核对表已固化入 [`2.5D立绘动态化实验总结与避坑手册.md`](2.5D立绘动态化实验总结与避坑手册.md)。
 
 ## 2. 当前所处关卡与下一步
 

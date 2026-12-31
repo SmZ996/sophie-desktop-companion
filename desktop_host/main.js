@@ -1127,7 +1127,7 @@ function createMainWindow() {
     mainWindow = null;
   });
 
-  const query = { desktop: "1", v: "11" };
+  const query = { desktop: "1", v: "12" };
   if (IS_SMOKE_TEST) query.smoke = "1";
   void mainWindow.loadFile(WEB_INDEX_HTML, { query });
 }
