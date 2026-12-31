@@ -298,7 +298,9 @@
       this.fxRings = [];
       this._fxVisible = false;
       this.autoRoam = false;
-      this.autoRoamTimer = 4.5;
+      this.roamIntervalSec = 600;
+      this.autoRoamMoveTimer = 600;
+      this.autoPostureTimer = 24.0;
       this.onStateChange = null;
       this.onExpressionChange = null;
 
@@ -483,7 +485,7 @@
         this.layers.set(item.meta.id, item);
       }
 
-      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=12";
+      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=17";
       await this._loadDepthMap(depthUrl);
       this.resize();
     }
@@ -612,7 +614,7 @@
           });
         };
         img.onerror = () => reject(new Error("图层加载失败: " + meta.file));
-        img.src = meta.file + "?v=12";
+        img.src = meta.file + "?v=17";
       });
     }
 
@@ -767,14 +769,16 @@
           availH * 0.50 + (this.worldH * 0.5 - 1345.0) * this.viewScale + this.panUserOffset[1] * dpr,
         ];
       } else {
-        // Full-body head-to-boots framing
-        const fitScale = (availH * 0.93) / 2240.0;
+        // Full-body head-to-boots framing (in desktop host 810px tall stage, reserve ~188px top transparent headroom for overhead speech bubbles!)
+        const heightRatio = this.isDesktopHost ? 0.775 : 0.93;
+        const centerYRatio = this.isDesktopHost ? 0.578 : 0.505;
+        const fitScale = (availH * heightRatio) / 2240.0;
         this.baseViewScale = fitScale;
         this.viewScale = fitScale * this.dynamicZoomMul;
         const roamSpan = stageW * 0.26;
         this.viewOffset = [
           stageW * 0.5 + this.roamNormX * roamSpan + this.panUserOffset[0] * dpr,
-          availH * 0.505 + this.panUserOffset[1] * dpr,
+          availH * centerYRatio + this.panUserOffset[1] * dpr,
         ];
       }
     }
@@ -1073,12 +1077,20 @@
               zone = "hand";
             } else if (isHeadPart) {
               zone = wy < 310 ? "headtop" : "face";
-            } else if (id === "whale_pendant" || (wy > 530 && wy < 635 && wx > 800 && wx < 930)) {
+            } else if (id === "whale_pendant" || (wy > 530 && wy < 628 && wx > 800 && wx < 930)) {
               zone = "pendant";
+            } else if (
+              (id === "torso_inner" || id === "coat_front_left" || id === "coat_front_right") &&
+              wy >= 628 &&
+              wy <= 808 &&
+              wx >= 706 &&
+              wx <= 1022
+            ) {
+              zone = "chest";
             } else if (id === "skirt_red") {
               zone = "skirt";
             } else if (id === "legs_and_boots") {
-              zone = wy > 1820 ? "boots" : "legs";
+              zone = wy >= 1790 ? "feet" : "thighs";
             }
             return { hit: true, alpha: a / 255, zone, worldX: wx, worldY: wy };
           }
@@ -1422,38 +1434,30 @@
       this.time += safeDt;
       const t = this.time;
 
-      // 0. Autonomous Desktop Roaming State Machine (cycles postures + blink teleport when Full-Body is active)
+      // 0. Low-Frequency Autonomous Desktop Roaming (default 10 min screen move + gentle in-place posture variety)
       if (this.fullFormActive && this.autoRoam && !this.teleportState && !this.isDemoSpeaking) {
-        this.autoRoamTimer -= safeDt;
-        if (this.autoRoamTimer <= 0) {
+        this.autoRoamMoveTimer -= safeDt;
+        if (this.autoRoamMoveTimer <= 0) {
+          this.triggerBlinkTeleport();
+          this.autoRoamMoveTimer = Math.max(60, this.roamIntervalSec || 600);
+        }
+        this.autoPostureTimer -= safeDt;
+        if (this.autoPostureTimer <= 0) {
           const roll = Math.random();
-          if (roll < 0.30) {
-            this.triggerBlinkTeleport();
-            this.autoRoamTimer = 6.0 + Math.random() * 2.2;
-          } else if (roll < 0.48 && this.actionMode !== "akimbo") {
+          if (roll < 0.25 && this.actionMode !== "akimbo") {
             this.setActionMode("akimbo");
-            this.setExpression("proud");
             this.playMotion("lean_sway");
-            this.autoRoamTimer = 5.0 + Math.random() * 2.0;
-          } else if (roll < 0.64 && this.actionMode !== "behind") {
+          } else if (roll < 0.50 && this.actionMode !== "behind") {
             this.setActionMode("behind");
-            this.setExpression("soft");
             this.playMotion("curious_lean");
-            this.autoRoamTimer = 5.0 + Math.random() * 2.0;
-          } else if (roll < 0.80 && this.actionMode !== "flask") {
+          } else if (roll < 0.72 && this.actionMode !== "flask") {
             this.setActionMode("flask");
-            this.setExpression("excited");
-            this.autoRoamTimer = 5.2 + Math.random() * 2.0;
-          } else if (roll < 0.92 && this.actionMode !== "book") {
+          } else if (roll < 0.88 && this.actionMode !== "book") {
             this.setActionMode("book");
-            this.setExpression("thinking");
-            this.autoRoamTimer = 5.4 + Math.random() * 2.0;
           } else {
             this.setActionMode("idle");
-            this.setExpression("happy");
-            this.playMotion("greet");
-            this.autoRoamTimer = 4.8 + Math.random() * 1.8;
           }
+          this.autoPostureTimer = 24.0 + Math.random() * 14.0;
         }
       } else if (this.fullFormActive && !this.activeMotion && !this.teleportState && !this.isDemoSpeaking) {
         // Gentle autonomous living-companion micro-habit every ~8-12s so she never freezes like a statue!
@@ -2890,18 +2894,32 @@
 
     const syncBubblePosition = () => {
       const dpr = canvas.width / Math.max(1, canvas.clientWidth);
-      const [headScreenX, headScreenY] = engine.worldToScreen(863.0, 220.0);
+      const [crownScreenX, crownScreenY] = engine.worldToScreen(863.0, 155.0);
+      const crownX = crownScreenX / dpr;
+      const crownY = crownScreenY / dpr;
+      const bW = speechBubble.offsetWidth || (engine.isDesktopHost ? 292 : 324);
+      const bH = speechBubble.offsetHeight || 96;
+
       if (engine.isDesktopHost) {
         const panelOpen = controlPanel && !controlPanel.classList.contains("is-collapsed");
-        const stageCssW = Math.max(240, window.innerWidth - (panelOpen ? 396 : 0));
-        const cssX = clamp(headScreenX / dpr - 92, 12, Math.max(16, stageCssW - 274));
-        const cssY = clamp(headScreenY / dpr - 18, 10, Math.max(18, window.innerHeight - 135));
+        const stageCssW = Math.max(240, window.innerWidth - (panelOpen ? 436 : 0));
+        let cssX = clamp(crownX - bW * 0.5, 10, Math.max(12, stageCssW - bW - 10));
+        let cssY = crownY - bH - 12;
+        // If an extra-long expanded bubble exceeds top headroom, slide horizontally beside her head so her face stays visible!
+        if (cssY < 8) {
+          cssY = 8;
+          if (stageCssW - (crownX + 68) >= bW + 8) {
+            cssX = crownX + 68;
+          } else if (crownX - 68 >= bW + 8) {
+            cssX = crownX - 68 - bW;
+          }
+        }
         speechBubble.style.left = `${Math.round(cssX)}px`;
         speechBubble.style.top = `${Math.round(cssY)}px`;
         return;
       }
-      const cssX = clamp(headScreenX / dpr + 55, 18, Math.max(24, window.innerWidth - 390));
-      const cssY = clamp(headScreenY / dpr + 10, 52, Math.max(60, window.innerHeight - 160));
+      const cssX = clamp(crownX + 78, 18, Math.max(24, window.innerWidth - bW - 24));
+      const cssY = clamp(crownY - 12, 52, Math.max(60, window.innerHeight - bH - 24));
       speechBubble.style.left = `${Math.round(cssX)}px`;
       speechBubble.style.top = `${Math.round(cssY)}px`;
     };
@@ -2923,7 +2941,7 @@
     };
 
     try {
-      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=12");
+      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=17");
       engine.start();
       syncBubblePosition();
       syncPupilLabel();
@@ -2947,21 +2965,26 @@
     });
 
     const zoneNames = {
-      headtop: "头顶头巾（点击摸头顺毛）",
-      face: "脸庞（点击俏皮猫嘴）",
-      pendant: "飞鱼吊坠（点击换重心）",
-      staff: "刚体炼金法杖（点击轻扬星屑）",
-      flask: "发光炼金烧瓶（点击调合冒烟彩蛋）",
-      book: "炼金配方古书（点击灵感星星眼）",
-      hand: "手部袖口（点击招手）",
-      skirt: "红褶蕾丝裙摆（点击哼歌轻晃）",
-      legs: "双腿（无缝连续运动链）",
-      boots: "炼金短靴（点击闪现换位）",
-      body: "青蓝炼金外套（点击前倾凑近）",
+      headtop: "头顶头巾（摸头好感度差分）",
+      face: "脸庞（戳脸好感度差分）",
+      pendant: "飞鱼吊坠（轻触互动）",
+      chest: "胸口束衣（胸部好感度差分）",
+      staff: "刚体炼金法杖（轻扬星屑）",
+      flask: "发光炼金烧瓶（调合冒烟彩蛋）",
+      book: "炼金配方古书（灵感星星眼）",
+      hand: "手部袖口（击掌招手）",
+      skirt: "红褶蕾丝裙摆（好感度差分）",
+      thighs: "裙下大腿（大腿好感度差分）",
+      feet: "炼金短靴（足部好感度差分）",
+      body: "青蓝炼金外套（怕痒轻戳）",
     };
 
     let bubbleHideTimer = null;
-    const showBubble = (text, durationMs = 3200) => {
+    const showBubble = (text, durationMs = 3200, meta = null) => {
+      if (typeof window.__sophieShowSmartBubble === "function") {
+        window.__sophieShowSmartBubble(text, durationMs, meta);
+        return;
+      }
       syncBubblePosition();
       speechText.textContent = text;
       speechBubble.hidden = false;
@@ -3002,6 +3025,11 @@
 
     const triggerFullBodyZoneReaction = (zone) => {
       engine._ensureAudioCtx();
+      if (typeof window.__sophieCompanionHandleTouch === "function") {
+        if (window.__sophieCompanionHandleTouch(zone, "full")) {
+          return;
+        }
+      }
       if (zone === "headtop") {
         engine.setExpression("shy");
         engine.playMotion("headpat");
@@ -3021,13 +3049,22 @@
         engine.setExpression("excited");
         engine.playMotion("bounce");
         showBubble("好耶！突然想到一个超厉害的新调合配方了！");
-      } else if (zone === "boots") {
-        engine.triggerBlinkTeleport();
-        showBubble("咻——用炼金术闪现换个桌面位置陪你！");
-      } else if (zone === "skirt" || zone === "legs") {
+      } else if (zone === "chest") {
+        engine.setExpression("shy");
+        engine.playMotion("startle");
+        showBubble("咿呀？！隔着玻璃板也不能突然碰胸口啦！");
+      } else if (zone === "thighs") {
+        engine.setExpression("shy");
+        engine.playMotion("lean_sway");
+        showBubble("呀啊？！大腿那边很怕痒的啦！");
+      } else if (zone === "feet" || zone === "boots") {
         engine.setExpression("happy");
         engine.playMotion("humming");
-        showBubble("啦啦啦～裙摆和双腿活动起来完全连成一体咯！");
+        showBubble("嘿嘿，这双棕色炼金短靴站多久都很稳当哦！");
+      } else if (zone === "skirt") {
+        engine.setExpression("wink");
+        engine.playMotion("humming");
+        showBubble("裙边这圈白蕾丝晃起来像不像花瓣呀？");
       } else if (zone === "hand") {
         engine.playMotion("greet");
         showBubble("嗨嗨～把手竖起来跟你招手啦！今天也要元气满满哦！");
@@ -3038,9 +3075,11 @@
       }
     };
 
+    let fullTapStreak = { count: 0, lastAt: 0, x: 0, y: 0 };
+
     canvas.addEventListener("pointerdown", (e) => {
       if (!engine.fullFormActive) return;
-      // In desktop host mode, left-button drag & tap are driven by Win32 non-focus-stealing bridge
+      // In desktop host mode, left-button drag & double-click tap are driven by Win32 non-focus-stealing bridge
       if (engine.isDesktopHost && window.sophieDesktop && e.button === 0) return;
       engine._ensureAudioCtx();
       if (e.button === 2 || e.button === 1) {
@@ -3053,7 +3092,19 @@
 
       const hit = engine.hitTest(e.clientX, e.clientY);
       if (!hit.hit) return;
-      triggerFullBodyZoneReaction(hit.zone);
+      const now = Date.now();
+      const nearPrev =
+        now - fullTapStreak.lastAt <= 380 &&
+        Math.hypot(e.clientX - fullTapStreak.x, e.clientY - fullTapStreak.y) <= 36;
+      fullTapStreak = {
+        count: nearPrev ? fullTapStreak.count + 1 : 1,
+        lastAt: now,
+        x: e.clientX,
+        y: e.clientY,
+      };
+      if (fullTapStreak.count >= 2) {
+        triggerFullBodyZoneReaction(hit.zone);
+      }
     });
 
     window.addEventListener("pointerup", () => {
@@ -3125,7 +3176,7 @@
 
     document.getElementById("chkAutoRoam").addEventListener("change", (e) => {
       engine.autoRoam = e.target.checked;
-      engine.autoRoamTimer = 1.4;
+      engine.autoRoamMoveTimer = Math.max(60, engine.roamIntervalSec || 600);
       const pillAutoRoam = document.getElementById("pillAutoRoam");
       if (pillAutoRoam) {
         pillAutoRoam.textContent = engine.autoRoam ? "✦ 巡游:开" : "巡游:关";
@@ -3135,7 +3186,8 @@
         window.sophieDesktop.syncRendererState({ autoRoam: engine.autoRoam });
       }
       if (engine.autoRoam) {
-        showBubble("那我就在桌面上自己换姿势闪现溜达陪你咯！", 2800);
+        const mins = Math.round((engine.roamIntervalSec || 600) / 60);
+        showBubble(`开启自动巡游啦！我每隔约 ${mins} 分钟会在屏幕上换个角落陪你，随时可以把我拽回你顺眼的位置哦～`, 3600);
       }
     });
 

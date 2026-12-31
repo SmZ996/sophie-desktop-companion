@@ -72,6 +72,55 @@ u32.IsZoomed.argtypes = [wintypes.HWND]
 u32.IsZoomed.restype = wintypes.BOOL
 u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+u32.GetForegroundWindow.argtypes = []
+u32.GetForegroundWindow.restype = wintypes.HWND
+u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+u32.MonitorFromWindow.restype = wintypes.HMONITOR
+u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+u32.GetMonitorInfoW.restype = wintypes.BOOL
+MONITOR_DEFAULTTONEAREST = 2
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+FULLSCREEN_IGNORED_PROCS = {
+    "",
+    "explorer.exe",
+    "dwm.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+    "lockapp.exe",
+    "startmenuexperiencehost.exe",
+}
+k32.GetTickCount64.argtypes = []
+k32.GetTickCount64.restype = ctypes.c_ulonglong
+k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+k32.OpenProcess.restype = wintypes.HANDLE
+k32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+]
+k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+k32.CloseHandle.restype = wintypes.BOOL
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+u32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+u32.GetLastInputInfo.restype = wintypes.BOOL
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 u32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
@@ -242,6 +291,92 @@ def inspect_window_under_cursor():
     return hwnd_to_int(root), is_menu, is_topmost
 
 
+def get_process_basename(pid_val: int) -> str:
+    if not pid_val:
+        return ""
+    hproc = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid_val)
+    if not hproc:
+        return ""
+    try:
+        buf_len = wintypes.DWORD(320)
+        buf = ctypes.create_unicode_buffer(320)
+        if k32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(buf_len)):
+            return os.path.basename(buf.value)
+        return ""
+    finally:
+        k32.CloseHandle(hproc)
+
+
+def get_idle_seconds() -> float:
+    lii = LASTINPUTINFO()
+    lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+    if not u32.GetLastInputInfo(ctypes.byref(lii)):
+        return 0.0
+    now32 = int(k32.GetTickCount64() & 0xFFFFFFFF)
+    diff_ms = (now32 - int(lii.dwTime)) & 0xFFFFFFFF
+    return round(max(0.0, diff_ms / 1000.0), 2)
+
+
+def is_window_fullscreen(hwnd: wintypes.HWND, proc_name: str) -> bool:
+    if (proc_name or "").strip().lower() in FULLSCREEN_IGNORED_PROCS:
+        return False
+    # Ignore standard maximized desktop windows that have both title bar (WS_CAPTION) and resizable border (WS_THICKFRAME)
+    st = u32.GetWindowLongW(hwnd, GWL_STYLE) & 0xFFFFFFFF
+    if bool(st & 0x00C00000) and bool(st & 0x00040000):
+        return False
+    win_rc = wintypes.RECT()
+    if not u32.GetWindowRect(hwnd, ctypes.byref(win_rc)):
+        return False
+    hmon = u32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    if not hmon:
+        return False
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    if not u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+        return False
+    mr = mi.rcMonitor
+    if (mr.right - mr.left) < 320 or (mr.bottom - mr.top) < 240:
+        return False
+    if (win_rc.right - win_rc.left) < 320 or (win_rc.bottom - win_rc.top) < 240:
+        return False
+    tol = 2
+    return (
+        win_rc.left <= mr.left + tol
+        and win_rc.top <= mr.top + tol
+        and win_rc.right >= mr.right - tol
+        and win_rc.bottom >= mr.bottom - tol
+    )
+
+
+def sample_foreground_telemetry(exclude_hwnd: int) -> dict:
+    fg = u32.GetForegroundWindow()
+    idle_sec = get_idle_seconds()
+    if not fg:
+        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": 0, "pid": 0, "is_fullscreen": False}
+    fg_int = hwnd_to_int(fg)
+    if fg_int == exclude_hwnd:
+        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": fg_int, "pid": 0, "is_fullscreen": False}
+    pid = wintypes.DWORD(0)
+    u32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+    if pid.value in (OWN_PID, PARENT_PID):
+        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": fg_int, "pid": int(pid.value), "is_fullscreen": False}
+    proc_name = get_process_basename(pid.value)
+    title = get_window_title(fg)
+    is_fs = is_window_fullscreen(fg, proc_name)
+    rect = get_visual_frame_rect(fg)
+    out = {
+        "process_name": proc_name,
+        "window_title": title,
+        "idle_seconds": idle_sec,
+        "hwnd": fg_int,
+        "pid": int(pid.value),
+        "is_fullscreen": is_fs,
+    }
+    if rect:
+        out["left"], out["top"], out["right"], out["bottom"] = rect
+    return out
+
+
 def enumerate_visible_windows(exclude_hwnd: int) -> list:
     results = []
     z_idx = [0]
@@ -410,12 +545,21 @@ def poll_worker() -> None:
             except Exception:
                 pass
 
-        # ~480ms GDI non-client ghost border scrubber
+        # ~480ms GDI non-client ghost border scrubber & ~2.0s foreground app telemetry
         if tick >= 60:
             tick = 0
             if cur_hwnd and u32.IsWindowVisible(wintypes.HWND(cur_hwnd)):
                 try:
                     clean_frameless_gdi(cur_hwnd)
+                except Exception:
+                    pass
+            fg_cycles = getattr(poll_worker, "_fg_cycles", 0) + 1
+            poll_worker._fg_cycles = fg_cycles
+            if fg_cycles >= 4:
+                poll_worker._fg_cycles = 0
+                try:
+                    sample = sample_foreground_telemetry(cur_hwnd)
+                    emit_json({"type": "fg_telemetry", **sample})
                 except Exception:
                     pass
 

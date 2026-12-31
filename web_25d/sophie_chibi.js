@@ -395,7 +395,7 @@
         this._syncPerchToElement();
       } else if (this.pose === "perch" && this.isDesktopHost) {
         this.posX = Math.round(stageCssW * 0.5);
-        this.posY = Math.round(cssH * 0.68);
+        this.posY = Math.round(cssH * 0.72);
       } else {
         this.posX = clamp(this.posX, 90, Math.max(95, stageCssW - 90));
         this.posY = clamp(this.posY, 150, cssH - 45);
@@ -408,13 +408,13 @@
         panelEl &&
         !panelEl.classList.contains("is-collapsed") &&
         (this.isDesktopHost || window.innerWidth > 900);
-      const stageW = panelOpen ? window.innerWidth - (this.isDesktopHost ? 396 : 392) : window.innerWidth;
+      const stageW = panelOpen ? window.innerWidth - (this.isDesktopHost ? 436 : 392) : window.innerWidth;
       this.posX = Math.round(stageW * 0.5);
-      this.posY = Math.round(window.innerHeight * (this.isDesktopHost ? 0.82 : 0.74));
+      this.posY = Math.round(window.innerHeight * (this.isDesktopHost ? 0.85 : 0.74));
     }
 
     getRenderScaleCss() {
-      const hostScale = this.isDesktopHost ? clamp(window.innerHeight / 680.0, 0.55, 2.2) : 1.0;
+      const hostScale = this.isDesktopHost ? clamp(window.innerHeight / 810.0, 0.55, 2.2) : 1.0;
       return (this.baseHeightCss * hostScale * this.userScaleMul) / 905.0;
     }
 
@@ -926,7 +926,7 @@
     const fullPostureBox = document.getElementById("fullPostureBox");
 
     const chibi = new SophieChibiEngine(chibiCanvas, fullEngine);
-    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=10");
+    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=17");
 
     const chibiPoseLabels = {
       idle: "Q版 · 待机果冻态",
@@ -994,7 +994,7 @@
       const panelEl = document.getElementById("controlPanel");
       const panelOpen = panelEl && !panelEl.classList.contains("is-collapsed");
       if (isDesktopHost) {
-        return Math.max(240, window.innerWidth - (panelOpen ? 396 : 0));
+        return Math.max(240, window.innerWidth - (panelOpen ? 436 : 0));
       }
       return window.innerWidth;
     };
@@ -1005,14 +1005,21 @@
       if (currentForm === "chibi") {
         const speechBubble = document.getElementById("speechBubble");
         if (speechBubble) {
-          const maxBubbleW = isDesktopHost ? 276 : 360;
-          const minY = isDesktopHost ? 10 : 52;
-          const bx = isDesktopHost
-            ? clamp(anch.headX - 115, 10, Math.max(12, stageW - maxBubbleW))
-            : clamp(anch.headX + 52, 16, Math.max(24, stageW - maxBubbleW));
-          const by = isDesktopHost
-            ? clamp(anch.headY - 82, minY, Math.max(18, window.innerHeight - 130))
-            : clamp(anch.headY - 28, minY, Math.max(60, window.innerHeight - 150));
+          const bW = speechBubble.offsetWidth || (isDesktopHost ? 276 : 316);
+          const bH = speechBubble.offsetHeight || 92;
+          const minY = isDesktopHost ? 8 : 52;
+          let bx = isDesktopHost
+            ? clamp(anch.headX - bW * 0.5, 10, Math.max(12, stageW - bW - 10))
+            : clamp(anch.headX + 62, 16, Math.max(24, stageW - bW - 16));
+          let by = isDesktopHost ? anch.headY - bH - 14 : clamp(anch.headY - 36, minY, Math.max(60, window.innerHeight - bH - 20));
+          if (isDesktopHost && by < minY) {
+            by = minY;
+            if (stageW - (anch.headX + 66) >= bW + 8) {
+              bx = anch.headX + 66;
+            } else if (anch.headX - 66 >= bW + 8) {
+              bx = anch.headX - 66 - bW;
+            }
+          }
           speechBubble.style.left = `${Math.round(bx)}px`;
           speechBubble.style.top = `${Math.round(by)}px`;
         }
@@ -1022,10 +1029,10 @@
 
       if (hoverPillBar) {
         let px = anch.footX;
-        let py = Math.min(window.innerHeight - (isDesktopHost ? 46 : 54), anch.footY - (currentForm === "full" ? (isDesktopHost ? -6 : 28) : -10));
+        let py = Math.min(window.innerHeight - (isDesktopHost ? 42 : 54), anch.footY + (currentForm === "full" ? (isDesktopHost ? 4 : -28) : 6));
         if (currentForm === "chibi" && chibi.pose === "side_peek") {
           px = chibi.sideEdge === "left" ? Math.min(205, stageW * 0.46) : Math.max(stageW - 205, stageW * 0.54);
-          py = clamp(chibi.posY + 82, 90, window.innerHeight - 54);
+          py = clamp(chibi.posY + 86, 90, window.innerHeight - 54);
         }
         const halfPill = Math.min(200, Math.round(stageW * 0.46));
         px = clamp(px, halfPill, Math.max(halfPill, stageW - halfPill));
@@ -1084,7 +1091,7 @@
         const stageW = getStageWidthCss();
         if (isDesktopHost) {
           chibi.posX = Math.round(stageW * 0.5);
-          chibi.posY = Math.round(window.innerHeight * 0.82);
+          chibi.posY = Math.round(window.innerHeight * 0.85);
         } else {
           const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
           const [fx] = fullEngine.worldToScreen(864, 1350);
@@ -1181,6 +1188,14 @@
 
       chibi.update(dt, fullEngine.smoothedMouthOpen);
       chibi.render();
+      if (currentForm === "chibi" && fullEngine.autoRoam && chibi.pose === "idle" && !chibi.isDragging && isDesktopHost && window.sophieDesktop) {
+        fullEngine.autoRoamMoveTimer -= dt;
+        if (fullEngine.autoRoamMoveTimer <= 0) {
+          fullEngine.autoRoamMoveTimer = Math.max(60, fullEngine.roamIntervalSec || 600);
+          chibi.triggerJellyHop(1.1);
+          void window.sophieDesktop.teleportAcrossDesktop(null);
+        }
+      }
       if (currentForm === "chibi" || (hoverPillBar && hoverPillBar.classList.contains("is-visible"))) {
         updateFloatingOverlays();
       }
@@ -1327,6 +1342,14 @@
       fullEngine.wakeFramePacing(2.4);
       if (chibi.pose === "sleep") {
         chibi.setPose("idle", { keepPos: true });
+      }
+      if (typeof window.__sophieCompanionHandleTouch === "function") {
+        if (window.__sophieCompanionHandleTouch(z, "chibi")) {
+          return;
+        }
+      }
+      if (chibi.pose === "sleep") {
+        chibi.setPose("idle", { keepPos: true });
         chibi.setExpression("soft");
         syncExpChips("soft");
         showBubble("唔嗯……揉揉眼睛醒来啦，刚刚抱着普拉芙妲做梦呢～", 2800);
@@ -1354,10 +1377,19 @@
         fullEngine.spawnAlchemyMorphBurst(px, py, 0.58);
         chibi.triggerJellyHop(0.75);
         showBubble("锵锵！炼金小口袋里蹦出亮晶晶的星屑啦！", 2700);
-      } else if (z === "boots") {
+      } else if (z === "chest") {
+        chibi.setExpression("shy");
+        chibi.squashSpring.impulse(-2.2);
+        chibi.headShearSpring.impulse(-90);
+        showBubble("咿呀？！Q版也不能突然戳胸口啦！", 2600);
+      } else if (z === "thighs") {
+        chibi.setExpression("shy");
+        chibi.triggerJellyHop(0.85);
+        showBubble("呀啊～裙摆下面好痒呀！", 2500);
+      } else if (z === "feet" || z === "boots") {
         chibi.setExpression("happy");
-        chibi.triggerJellyHop(1.05);
-        showBubble("咻——果冻蹦跳！Q版也能弹得高高的哦！", 2500);
+        chibi.triggerJellyHop(1.02);
+        showBubble("嘿嘿～小短靴踩得稳稳的哦！", 2500);
       } else {
         chibi.setExpression("proud");
         chibi.triggerJellyHop(0.82);
@@ -1366,12 +1398,15 @@
       syncExpChips(chibi.currentExpression);
     };
 
+    let chibiBrowserTapStreak = { count: 0, lastAt: 0, x: 0, y: 0 };
+
     const finishChibiPointer = (e) => {
       if (!pointerDownInfo || e.pointerId !== pointerDownInfo.pointerId) return;
       const info = pointerDownInfo;
       pointerDownInfo = null;
 
       if (chibi.isDragging) {
+        chibiBrowserTapStreak.count = 0;
         chibi.isDragging = false;
         const cand = chibi.snapCandidate;
         chibi.snapCandidate = null;
@@ -1397,7 +1432,19 @@
         return;
       }
 
-      triggerChibiZoneReaction(info.zone);
+      const now = Date.now();
+      const nearPrev =
+        now - chibiBrowserTapStreak.lastAt <= 380 &&
+        Math.hypot(e.clientX - chibiBrowserTapStreak.x, e.clientY - chibiBrowserTapStreak.y) <= 36;
+      chibiBrowserTapStreak = {
+        count: nearPrev ? chibiBrowserTapStreak.count + 1 : 1,
+        lastAt: now,
+        x: e.clientX,
+        y: e.clientY,
+      };
+      if (chibiBrowserTapStreak.count >= 2) {
+        triggerChibiZoneReaction(info.zone);
+      }
     };
 
     chibiCanvas.addEventListener("pointerup", finishChibiPointer);
@@ -1561,19 +1608,17 @@
     };
     if (pillAutoRoam) {
       pillAutoRoam.addEventListener("click", () => {
-        if (currentForm !== "full") {
-          setForm("full");
-        }
         syncAutoRoamUI(!fullEngine.autoRoam);
-        fullEngine.autoRoamTimer = 1.2;
+        fullEngine.autoRoamMoveTimer = Math.max(60, fullEngine.roamIntervalSec || 600);
         if (isDesktopHost && window.sophieDesktop) {
           window.sophieDesktop.syncRendererState({ autoRoam: fullEngine.autoRoam });
         }
+        const mins = Math.round((fullEngine.roamIntervalSec || 600) / 60);
         showBubble(
           fullEngine.autoRoam
-            ? "开启桌面自主活动啦！我会在桌面上自己换姿势、闪现溜达陪你～"
-            : "已暂停自主巡游，乖乖站在原地陪你干活！",
-          2600
+            ? `开启自动巡游啦！我每隔约 ${mins} 分钟会在屏幕上换个位置陪你，觉得挡路随时拽我走就行～`
+            : "已关闭自动巡游，我就乖乖待在原地陪你！",
+          3200
         );
       });
     }
@@ -1677,34 +1722,27 @@
         x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 
       window.__sophieDesktopHitTest = (localX, localY) => {
-        if (
-          controlPanelEl &&
-          !controlPanelEl.classList.contains("is-collapsed") &&
-          rectContains(controlPanelEl.getBoundingClientRect(), localX, localY, 4)
-        ) {
-          return {
-            ignore: false,
-            overCharacter: false,
-            overOverlayControl: true,
-            zone: null,
-            localX,
-            localY,
-          };
-        }
-
-        if (
-          hoverPillBar &&
-          hoverPillBar.classList.contains("is-visible") &&
-          rectContains(hoverPillBar.getBoundingClientRect(), localX, localY, 14)
-        ) {
-          return {
-            ignore: false,
-            overCharacter: false,
-            overOverlayControl: true,
-            zone: null,
-            localX,
-            localY,
-          };
+        const overlaySelectors = [
+          "#controlPanel:not(.is-collapsed)",
+          "#hoverPillBar.is-visible",
+          "#floatingChatBar:not([hidden])",
+          "#firstRunWizard:not([hidden])",
+          "#dirtyConfirmModal:not([hidden])",
+          "#gameConfirmCard:not([hidden])",
+          "#speechBubble:not([hidden])",
+        ];
+        for (const sel of overlaySelectors) {
+          const el = document.querySelector(sel);
+          if (el && rectContains(el.getBoundingClientRect(), localX, localY, sel.includes("hoverPillBar") ? 12 : 4)) {
+            return {
+              ignore: false,
+              overCharacter: false,
+              overOverlayControl: true,
+              zone: null,
+              localX,
+              localY,
+            };
+          }
         }
 
         const hit = unifiedAdapter.hitTest(localX, localY);
@@ -1853,6 +1891,10 @@
         if (!msg || !msg.cmd) return;
         fullEngine.wakeFramePacing(2.6);
 
+        if (msg.cmd === "reveal_pill_only") {
+          revealHoverPill();
+          return;
+        }
         if (msg.cmd === "character_tap") {
           revealHoverPill();
           if (currentForm === "full") {
@@ -1867,7 +1909,13 @@
           setTimeout(() => {
             if (Date.now() - lastNativeDomClickAt > 180) {
               const el = document.elementFromPoint(msg.localX, msg.localY);
-              const clickable = el && el.closest("button, input, label");
+              const focusableInput = el && el.closest("textarea, input[type='text'], input[type='password'], input[type='number'], select");
+              if (focusableInput && window.sophieDesktop.setKeyboardFocus) {
+                window.sophieDesktop.setKeyboardFocus(true);
+                setTimeout(() => focusableInput.focus(), 20);
+                return;
+              }
+              const clickable = el && el.closest("button, input, label, summary, [data-tab]");
               if (clickable) clickable.click();
             }
           }, 35);
@@ -1925,7 +1973,6 @@
           setForm(msg.form);
         } else if (msg.cmd === "set_auto_roam") {
           syncAutoRoamUI(Boolean(msg.autoRoam));
-          if (msg.autoRoam && currentForm !== "full") setForm("full");
         } else if (msg.cmd === "trigger_teleport") {
           if (currentForm !== "full") setForm("full");
           fullEngine.triggerBlinkTeleport();
@@ -1948,6 +1995,8 @@
           fullEngine.resize();
           chibi.resize();
           updateFloatingOverlays();
+        } else {
+          window.dispatchEvent(new CustomEvent("sophie:host-extra-cmd", { detail: msg }));
         }
       });
 
@@ -2005,20 +2054,32 @@
           if (initSt.isSmokeTest) {
             setTimeout(async () => {
               try {
+                setForm("full", { instant: true });
+                await new Promise((r) => setTimeout(r, 120));
                 const bodyBg = getComputedStyle(document.body).backgroundColor;
                 const cornerHit = window.__sophieDesktopHitTest(8, 8);
+                const [fChestX, fChestY] = fullEngine.worldToScreen(863, 710);
+                const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
                 const centerFullHit = window.__sophieDesktopHitTest(
-                  Math.round(getStageWidthCss() * 0.5),
-                  Math.round(window.innerHeight * 0.45)
+                  Math.round(fChestX / dpr),
+                  Math.round(fChestY / dpr)
                 );
                 setForm("chibi");
                 await new Promise((r) => setTimeout(r, 650));
+                const [cChestX, cChestY] = chibi.chibiLocalToScreen(511, 518);
                 const centerChibiHit = window.__sophieDesktopHitTest(
-                  Math.round(chibi.posX),
-                  Math.round(chibi.posY - 90)
+                  Math.round(cChestX),
+                  Math.round(cChestY)
                 );
                 setForm("full");
                 await new Promise((r) => setTimeout(r, 650));
+
+                const companionUiReady =
+                  Boolean(document.getElementById("floatingChatBar")) &&
+                  Boolean(document.getElementById("firstRunWizard")) &&
+                  Boolean(document.getElementById("dirtyConfirmModal")) &&
+                  Boolean(document.getElementById("tabPaneHandbook")) &&
+                  typeof window.__sophieShowSmartBubble === "function";
 
                 window.sophieDesktop.sendSmokeReport({
                   ok:
@@ -2029,10 +2090,12 @@
                     bodyBg === "rgba(0, 0, 0, 0)" &&
                     cornerHit.ignore === true &&
                     centerFullHit.overCharacter === true &&
-                    centerChibiHit.overCharacter === true,
+                    centerChibiHit.overCharacter === true &&
+                    companionUiReady,
                   bodyBg,
                   fullLayers: fullEngine.drawOrder.length,
                   chibiLayers: chibi.layers.size,
+                  companionUiReady,
                   cornerClickThroughIgnore: cornerHit.ignore,
                   centerFullHit,
                   centerChibiHit,
@@ -2052,5 +2115,19 @@
         console.error("Desktop state hydration failed:", err);
       }
     }
+    window.dispatchEvent(
+      new CustomEvent("sophie:chibi-ready", {
+        detail: {
+          fullEngine,
+          chibi,
+          unifiedAdapter,
+          showBubble,
+          updateFloatingOverlays,
+          syncExpChips,
+          syncModeChips,
+          isDesktopHost,
+        },
+      })
+    );
   });
 })();

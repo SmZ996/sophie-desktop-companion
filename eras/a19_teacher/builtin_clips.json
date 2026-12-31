@@ -1,0 +1,97 @@
+{
+  "era_id": "a19_teacher",
+  "voice_dir": "assets/voices/a17_novice",
+  "fallback_era_voices": "a17_novice",
+  "reference_id": "4b0ce1a9f71f4551a8923b69a112705a",
+  "model": "s2.1-pro-free",
+  "clips": [
+    {
+      "id": "greet_startup",
+      "category": "greeting",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "greet",
+      "zh": "共鸣回路连接得很稳呢。好久不见啦，今天我也把移动工坊驻扎在你的桌面角落陪着你哦。",
+      "ja": "わぁっ、本当に繋がった！あたし、錬金術士のソフィーだよ！この光る四角いガラス板、すっごく不思議だね。今日はここで一緒にいさせてね！",
+      "reuse_audio_from": "greet_startup"
+    },
+    {
+      "id": "touch_headpat_mid",
+      "category": "touch_headtop",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "idle",
+      "motion": "headpat",
+      "zh": "呵呵，在菲莉丝她们面前我可都是当老师的前辈了，也就只有你会像这样摸我的头呢～",
+      "ja": "えへへ……そうやって優しく撫でられると、昔おばあちゃんに褒められた時みたいで、ぽかぽかするなぁ～。",
+      "reuse_audio_from": "touch_headpat_mid"
+    },
+    {
+      "id": "touch_chest_low",
+      "category": "touch_chest",
+      "affection_tier": "low",
+      "exp": "shocked",
+      "posture": "akimbo",
+      "motion": "startle",
+      "zh": "呀？！就、就算我现在比以前成熟了一点，突然碰胸口也太失礼啦！",
+      "ja": "ひゃあっ！？ど、どこ触ってるの！？いくらガラス板越しでも、女の子の胸にいきなり触っちゃダメだよぉ！",
+      "reuse_audio_from": "touch_chest_low"
+    },
+    {
+      "id": "touch_chest_high",
+      "category": "touch_chest",
+      "affection_tier": "high",
+      "exp": "shy",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "呜……在徒弟面前好不容易装出来的老师威严，一碰到你全散架了……不许笑我脸红哦……",
+      "ja": "うぅ……顔がすっごく熱いよぉ……こんなにドキドキしてるの、全部ばれちゃうじゃん……いじわる。今だけだからね……？",
+      "reuse_audio_from": "touch_chest_high"
+    },
+    {
+      "id": "touch_thighs_low",
+      "category": "touch_thighs",
+      "affection_tier": "low",
+      "exp": "surprised",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "等一下？！旅行裙摆那边不能乱戳啦，吓我一大跳！",
+      "ja": "きゃあっ！？きゅ、急に太ももなんか触らないでよぉ！びっくりしたぁ……スカートの裾には素材なんて隠してないってば！",
+      "reuse_audio_from": "touch_thighs_low"
+    },
+    {
+      "id": "touch_thighs_high",
+      "category": "touch_thighs",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "lean_sway",
+      "zh": "真是爱撒娇的家伙……走了这么远的路，被你轻轻抚摸一下确实舒服多了呢，轻一点哦。",
+      "ja": "もう、しょうがないなぁ……このスカート、風が当たるとちょっと涼しいから、あなたの手があったかくて……優しくしてね？",
+      "reuse_audio_from": "touch_thighs_high"
+    },
+    {
+      "id": "touch_feet_high",
+      "category": "touch_feet",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "旅行靴穿久了脚踝确实有点酸呢……嘿嘿，谢谢你惦记着关心我～",
+      "ja": "つま先、なんだかこそばゆいなぁ……ずっと立ってたから少し足首が疲れちゃって、撫でてくれたらすっごく嬉しいな、えへへ。",
+      "reuse_audio_from": "touch_feet_high"
+    },
+    {
+      "id": "sys_missing_key",
+      "category": "sys_missing_key",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "book",
+      "motion": "curious_lean",
+      "zh": "共鸣水晶的远距对话密钥（API Key）还没填上呢。先让我用离线语音陪着你，等在设置里配好密钥就可以畅聊旅途见闻啦。",
+      "ja": "うーん、共鳴水晶のおしゃべり回路に、まだ魔力の鍵が入ってないみたい。このままでも声は届けられるけど、設定でキーを入れてくれたら何でもお話しできるよ！",
+      "reuse_audio_from": "sys_missing_key"
+    }
+  ]
+}

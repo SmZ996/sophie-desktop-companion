@@ -1,0 +1,448 @@
+{
+  "era_id": "a17_novice",
+  "voice_dir": "assets/voices/a17_novice",
+  "reference_id": "4b0ce1a9f71f4551a8923b69a112705a",
+  "model": "s2.1-pro-free",
+  "clips": [
+    {
+      "id": "greet_startup",
+      "category": "greeting",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "greet",
+      "zh": "哇——真的接通啦！我是炼金术士苏菲！这面发光的方玻璃板好神奇呀，今天就在这里陪着你咯！",
+      "ja": "わぁっ、本当に繋がった！あたし、錬金術士のソフィーだよ！この光る四角いガラス板、すっごく不思議だね。今日はここで一緒にいさせてね！"
+    },
+    {
+      "id": "greet_morning",
+      "category": "greeting_morning",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "akimbo",
+      "motion": "greet",
+      "zh": "早上好呀！昨晚睡得好吗？工坊外的晨露超新鲜，今天也一起元气满满地加油吧！",
+      "ja": "おはようっ！昨日はよく眠れた？アトリエの外は朝露がきらきらしてるよ。今日も一日、元気いっぱいがんばろうね！"
+    },
+    {
+      "id": "greet_afternoon",
+      "category": "greeting_afternoon",
+      "affection_tier": "any",
+      "exp": "normal",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "下午好～吃饱午饭之后最容易犯困了呢，要不要我泡杯薄荷茶提提神？",
+      "ja": "こんにちは～！お昼ごはんのあとって、なんだか眠くなっちゃうよね。目が覚めるハーブティーでも淹れようか？"
+    },
+    {
+      "id": "greet_evening",
+      "category": "greeting_evening",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "lean_sway",
+      "zh": "晚上好呀，忙了一整天辛苦啦！接下来的时间就放轻松一点，我陪着你。",
+      "ja": "こんばんは、今日一日お疲れさま！ここからの時間は、少し肩の力を抜いてゆっくりしようね。あたしもそばにいるよ。"
+    },
+    {
+      "id": "greet_high_affection",
+      "category": "greeting",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "嘿嘿，一看到玻璃板亮起来我就赶紧凑过来啦！今天最想见到的就是你哦！",
+      "ja": "えへへ、ガラス板が光ったから急いで駆けつけちゃった！今日も一番にあなたに会えて嬉しいな！"
+    },
+    {
+      "id": "touch_headpat_low",
+      "category": "touch_headtop",
+      "affection_tier": "low",
+      "exp": "shy",
+      "posture": "idle",
+      "motion": "headpat",
+      "zh": "呜哇？！突、突然摸头的话，头巾都要歪掉啦……真是的，吓我一跳！",
+      "ja": "ひゃあっ！？きゅ、急に頭を撫でたら、バンダナがずれちゃうよぉ……もう、びっくりしたぁ！"
+    },
+    {
+      "id": "touch_headpat_mid",
+      "category": "touch_headtop",
+      "affection_tier": "normal",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "headpat",
+      "zh": "诶嘿嘿……这样轻轻顺毛的感觉，好像以前奶奶夸我调合成功一样，暖洋洋的～",
+      "ja": "えへへ……そうやって優しく撫でられると、昔おばあちゃんに褒められた時みたいで、ぽかぽかするなぁ～。"
+    },
+    {
+      "id": "touch_headpat_high",
+      "category": "touch_headtop",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "headpat",
+      "zh": "唔……再多摸一会儿嘛……只要是你的手，把头发揉乱一点也没关系哦，嘿嘿～",
+      "ja": "んぅ……もうちょっとだけ撫でてて……？あなたの手なら、髪が少しぐしゃってなってもいいよ、えへへ。"
+    },
+    {
+      "id": "touch_face_low",
+      "category": "touch_face",
+      "affection_tier": "low",
+      "exp": "surprised",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "咦？我脸上沾到炼金锅底的煤灰了吗？没、没有的话别一直戳脸颊呀！",
+      "ja": "えっ？あたしのほっぺ、釜の煤でもついてる？つ、ついてないなら、そんなにぷにぷに突っつかないでよ～！"
+    },
+    {
+      "id": "touch_face_mid",
+      "category": "touch_face",
+      "affection_tier": "normal",
+      "exp": "shy",
+      "posture": "idle",
+      "motion": "tilt",
+      "zh": "唔～脸颊都被你戳得热乎乎的啦，今天可没有熬夜看炼金锅哦！",
+      "ja": "むぅ～、そんなに突っついたらほっぺが熱くなっちゃうよぉ。今日はちゃんと夜更かしせずに寝たんだからね！"
+    },
+    {
+      "id": "touch_face_high",
+      "category": "touch_face",
+      "affection_tier": "high",
+      "exp": "proud",
+      "posture": "akimbo",
+      "motion": "lean_sway",
+      "zh": "哼哼～就算隔着玻璃板捏我的脸，今天的苏菲也是干劲十足、最喜欢陪着你啦！",
+      "ja": "ふふんっ、ほっぺを突っついたって、今日のソフィーはやる気満々で隙なしなんだからねっ！"
+    },
+    {
+      "id": "touch_chest_low",
+      "category": "touch_chest",
+      "affection_tier": "low",
+      "exp": "shocked",
+      "posture": "akimbo",
+      "motion": "startle",
+      "zh": "咿呀？！你、你往哪里点呢！隔着玻璃板也不能乱碰女孩子的胸口啦！",
+      "ja": "ひゃあっ！？ど、どこ触ってるの！？いくらガラス板越しでも、女の子の胸にいきなり触っちゃダメだよぉ！"
+    },
+    {
+      "id": "touch_chest_mid",
+      "category": "touch_chest",
+      "affection_tier": "normal",
+      "exp": "pout",
+      "posture": "idle",
+      "motion": "sigh",
+      "zh": "唔……真是的，束胸衣的系带本来就绑得紧紧的，再乱戳我真的要拿海胆袋丢你咯！",
+      "ja": "もうっ……コルセットの紐、ただでさえきゅって締めてるんだから！あんまりいたずらすると、うに袋投げちゃうからね！"
+    },
+    {
+      "id": "touch_chest_high",
+      "category": "touch_chest",
+      "affection_tier": "high",
+      "exp": "shy",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "呜……脸、脸好烫……心跳得这么快全都被你发现啦，坏心眼……只准这一次哦……",
+      "ja": "うぅ……顔がすっごく熱いよぉ……こんなにドキドキしてるの、全部ばれちゃうじゃん……いじわる。今だけだからね……？"
+    },
+    {
+      "id": "touch_thighs_low",
+      "category": "touch_thighs",
+      "affection_tier": "low",
+      "exp": "surprised",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "呀啊？！突、突然碰大腿吓死我了！裙摆下面可没有藏调合素材啦！",
+      "ja": "きゃあっ！？きゅ、急に太ももなんか触らないでよぉ！びっくりしたぁ……スカートの裾には素材なんて隠してないってば！"
+    },
+    {
+      "id": "touch_thighs_mid",
+      "category": "touch_thighs",
+      "affection_tier": "normal",
+      "exp": "shy",
+      "posture": "idle",
+      "motion": "lean_sway",
+      "zh": "唔咿……大、大腿那边很怕痒的啦！平时去采集跑来跑去，被你这样盯着多不好意思呀……",
+      "ja": "ひゃんっ……そ、そこはくすぐったいよぉ！いつも採取で走り回ってるけど、そんなにじっと見られたら恥ずかしいってば……。"
+    },
+    {
+      "id": "touch_thighs_high",
+      "category": "touch_thighs",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "lean_sway",
+      "zh": "真是拿你没办法……这件短裙本来就凉飕飕的，你的手倒是很暖和呢……轻一点摸哦。",
+      "ja": "もう、しょうがないなぁ……このスカート、風が当たるとちょっと涼しいから、あなたの手があったかくて……優しくしてね？"
+    },
+    {
+      "id": "touch_feet_low",
+      "category": "touch_feet",
+      "affection_tier": "low",
+      "exp": "surprised",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "哇哇！别突然点我的靴子呀，差点没站稳摔个屁股墩儿！",
+      "ja": "わわっ！いきなりブーツを突っつかないでよぉ、びっくりして転びそうになっちゃったじゃん！"
+    },
+    {
+      "id": "touch_feet_mid",
+      "category": "touch_feet",
+      "affection_tier": "normal",
+      "exp": "happy",
+      "posture": "akimbo",
+      "motion": "humming",
+      "zh": "嘿嘿，这双棕色炼金短靴很结实吧？不管是去森林采草药还是站在你桌面上都超合脚！",
+      "ja": "えへへ、この茶色いブーツ、丈夫でいいでしょ？森へ薬草を採りに行く時も、ここで立ってる時もぴったりなんだ！"
+    },
+    {
+      "id": "touch_feet_high",
+      "category": "touch_feet",
+      "affection_tier": "high",
+      "exp": "soft",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "脚尖痒痒的……站了一整天其实脚踝有一点点酸呢，要是你能帮我揉一揉就太幸福啦，嘿嘿～",
+      "ja": "つま先、なんだかこそばゆいなぁ……ずっと立ってたから少し足首が疲れちゃって、撫でてくれたらすっごく嬉しいな、えへへ。"
+    },
+    {
+      "id": "touch_skirt_low",
+      "category": "touch_skirt",
+      "affection_tier": "low",
+      "exp": "pout",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "等、等一下！不要随便掀起女孩子的红裙摆啦，会走光的！",
+      "ja": "ちょ、ちょっと待って！女の子のスカートを勝手に引っ張っちゃダメだってばぁ！"
+    },
+    {
+      "id": "touch_skirt_high",
+      "category": "touch_skirt",
+      "affection_tier": "high",
+      "exp": "wink",
+      "posture": "behind",
+      "motion": "humming",
+      "zh": "裙边这圈白蕾丝是奶奶以前帮我挑的哦～轻轻晃起来像不像盛开的花瓣呀？",
+      "ja": "スカートの白いフリル、昔おばあちゃんと一緒に選んだお気に入りなんだ～。ゆらゆら揺れるとお花みたいでしょ？"
+    },
+    {
+      "id": "touch_belly_tickle",
+      "category": "touch_body",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "bounce",
+      "zh": "噗哈哈哈！那、那里好痒呀！外套带子都要松开啦！",
+      "ja": "ぷははっ！ちょ、そこはくすぐったいよぉ！コートのリボンがほどけちゃうってばぁ！"
+    },
+    {
+      "id": "touch_pendant",
+      "category": "touch_pendant",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "idle",
+      "motion": "lean_sway",
+      "zh": "这个飞鱼吊坠好看吧？一直挂在胸口晃呀晃的，总觉得能带来调合的好运气呢。",
+      "ja": "このペンダント、いいでしょ？いつも胸元でゆらゆらしてて、調合がうまくいくお守りみたいな気がしてるんだ。"
+    },
+    {
+      "id": "touch_prop_flask",
+      "category": "touch_flask",
+      "affection_tier": "any",
+      "exp": "excited",
+      "posture": "flask",
+      "motion": "bounce",
+      "zh": "你看你看！烧瓶里的药水在冒亮晶晶的气泡！这次的品质一定超级高！",
+      "ja": "見て見てっ！フラスコの中のお薬がきらきら泡立ってるよ！今回の品質、きっとすっごく高いはず！"
+    },
+    {
+      "id": "touch_prop_flask_puff",
+      "category": "touch_flask_puff",
+      "affection_tier": "any",
+      "exp": "shocked",
+      "posture": "flask",
+      "motion": "startle",
+      "zh": "呀啊？！摇得太用力冒烟了……咳咳，幸好幸好，没有真的炸锅！",
+      "ja": "きゃあっ！？振りすぎて煙が出ちゃった……けほっ、よかったぁ、爆発しなくて！"
+    },
+    {
+      "id": "touch_prop_staff",
+      "category": "touch_staff",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "staff",
+      "motion": "lean_sway",
+      "zh": "轻轻一挥法杖，宝珠里就会飘出星屑微光哦——遇到麻烦的话，我来保护你！",
+      "ja": "杖をふわっと振るとね、宝珠から星の光がこぼれるんだよ。何かあったら、あたしが守ってあげるからね！"
+    },
+    {
+      "id": "touch_prop_book",
+      "category": "touch_book",
+      "affection_tier": "any",
+      "exp": "thinking",
+      "posture": "book",
+      "motion": "curious_lean",
+      "zh": "唔……让我翻翻配方书，刚才看到的画面说不定能发想出不得了的新道具呢！",
+      "ja": "うーん……レシピ帳をめくってみよっと。さっき見た景色から、すごい新アイテムを思いついちゃうかも！"
+    },
+    {
+      "id": "touch_hand_greet",
+      "category": "touch_hand",
+      "affection_tier": "any",
+      "exp": "wink",
+      "posture": "idle",
+      "motion": "greet",
+      "zh": "嗨嗨～击个掌！不管你在忙什么大工程，我都在这边给你鼓劲哦！",
+      "ja": "はいはーい、タッチ！どんな大変な作業でも、あたしがここから応援してるからねっ！"
+    },
+    {
+      "id": "touch_spam_annoyed",
+      "category": "touch_annoyed",
+      "affection_tier": "any",
+      "exp": "pout",
+      "posture": "akimbo",
+      "motion": "sigh",
+      "zh": "唔——一直乱晃乱戳的话，我头都要晕成噗尼果冻啦！再欺负我就不给你调合点心咯！",
+      "ja": "むぅーっ！そんなに振り回したり突っついたりしたら、目が回ってぷにゼリーになっちゃうよぉ！あんまりいじわるすると、お菓子作ってあげないからね！"
+    },
+    {
+      "id": "morph_to_chibi",
+      "category": "morph_chibi",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "bounce",
+      "zh": "噗呼——把共鸣投影缩成小小一只啦！这样蹲在旁边就不会挡住你看字咯！",
+      "ja": "ぷふっ、共鳴の姿をちっちゃく縮めてみたよ！これなら隅っこにいても邪魔にならないでしょ？"
+    },
+    {
+      "id": "morph_to_full",
+      "category": "morph_full",
+      "affection_tier": "any",
+      "exp": "proud",
+      "posture": "akimbo",
+      "motion": "greet",
+      "zh": "咻——变回原来的炼金术士苏菲啦！伸展一下手脚真舒服！",
+      "ja": "しゅわーんっ！元の大きさのソフィーに戻ったよ！手足を伸ばすとやっぱり気持ちいいなぁ！"
+    },
+    {
+      "id": "chibi_drag_lift",
+      "category": "chibi_drag",
+      "affection_tier": "any",
+      "exp": "surprised",
+      "posture": "idle",
+      "motion": "startle",
+      "zh": "呀啊～被拎起来啦！要把我放到哪个框框顶上去坐着呀？",
+      "ja": "わわっ、つまみ上げられちゃった～！どこの枠の上に乗せてくれるの？"
+    },
+    {
+      "id": "chibi_perch_window",
+      "category": "chibi_perch",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "humming",
+      "zh": "嘿咻，稳稳坐到窗口边上啦！晃着小腿从上面偷看你干活，视野超棒！",
+      "ja": "よいしょっと、枠の上にぴったり座れたよ！足をぱたぱたさせながら上から見るの、眺めがよくて楽しいな～。"
+    },
+    {
+      "id": "chibi_side_peek",
+      "category": "chibi_side_peek",
+      "affection_tier": "any",
+      "exp": "wink",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "扒在屏幕边边悄悄探头～你想找我的时候晃晃鼠标，我马上钻出来！",
+      "ja": "画面の端っこからひょこっと覗いちゃうよ～。呼んでくれたらいつでも飛び出すからね！"
+    },
+    {
+      "id": "chibi_sleep_nap",
+      "category": "sleep_nap",
+      "affection_tier": "any",
+      "exp": "calm",
+      "posture": "book",
+      "motion": "sigh",
+      "zh": "呼啊……那我就抱着配方书安静打个小盹，不吵你专心做事啦……呼……",
+      "ja": "ふわぁ……じゃあ、レシピ帳を抱っこして静かにお昼寝してるね。お仕事の邪魔しないように……すぅ……。"
+    },
+    {
+      "id": "teleport_roam",
+      "category": "teleport",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "staff",
+      "motion": "greet",
+      "zh": "炼金星光跃迁——咻！换个新角落继续陪着你！",
+      "ja": "錬金術できらきらジャンプ——しゅっ！新しい場所からまた見守ってるね！"
+    },
+    {
+      "id": "care_focus_45m",
+      "category": "care_focus",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "flask",
+      "motion": "curious_lean",
+      "zh": "那个……你已经盯着玻璃板连忙好久啦！快喝口水动动肩膀，不然像我熬夜看大锅一样会腰酸哦！",
+      "ja": "あのね、もうずーっと真剣に作業してるよ！お水を飲んで肩を回してね？釜をずっと睨んでると腰が痛くなっちゃうから！"
+    },
+    {
+      "id": "care_return_15m",
+      "category": "care_return",
+      "affection_tier": "any",
+      "exp": "happy",
+      "posture": "idle",
+      "motion": "greet",
+      "zh": "啊，欢迎回来！刚才桌面安安静静的，我还一边翻配方书一边等你回来呢！",
+      "ja": "あっ、おかえりなさーい！さっきまで静かだったから、レシピ帳をめくりながら帰ってくるのを待ってたんだよ！"
+    },
+    {
+      "id": "care_late_night",
+      "category": "care_late_night",
+      "affection_tier": "any",
+      "exp": "pout",
+      "posture": "behind",
+      "motion": "sigh",
+      "zh": "唔……外面都已经深更半夜啦！再不休息明天会起不来的，快收拾一下去睡觉嘛……",
+      "ja": "うぅ……もう外はすっかり真夜中だよぉ。そろそろ寝ないと明日起きられなくなっちゃうよ、早くお布団に入ろうよぉ……。"
+    },
+    {
+      "id": "app_game_launch",
+      "category": "app_game",
+      "affection_tier": "any",
+      "exp": "excited",
+      "posture": "behind",
+      "motion": "curious_lean",
+      "zh": "哇，玻璃板上的画面突然变得好热闹！是要去异界的遗迹探险采集素材了吗？带我一起看！",
+      "ja": "わぁっ、ガラス板の景色が急に賑やかになった！どこか遠くの遺跡に素材採取へ行くの？あたしにも見せて見せて！"
+    },
+    {
+      "id": "app_coding_work",
+      "category": "app_work",
+      "affection_tier": "any",
+      "exp": "thinking",
+      "posture": "book",
+      "motion": "curious_lean",
+      "zh": "唔……黑漆漆的板子上一排排彩色小字，简直像古代炼金术的精密符文阵一样，你好厉害呀！",
+      "ja": "うーん……黒い板にカラフルな文字がいっぱい並んでて、なんだか古代錬金術の魔法陣みたい！あなたってすごいんだねぇ！"
+    },
+    {
+      "id": "recipe_eureka",
+      "category": "recipe_eureka",
+      "affection_tier": "any",
+      "exp": "excited",
+      "posture": "book",
+      "motion": "bounce",
+      "zh": "好耶——灵光一闪！看着你这边的奇妙景象，我突然想到一个全新的炼金配方，快记进手账里！",
+      "ja": "やったぁ、ひらめいたっ！こっちの不思議な景色を見てたら、新しい錬金術のレシピを思いついちゃった！早く手帳にメモしなきゃ！"
+    },
+    {
+      "id": "sys_missing_key",
+      "category": "sys_missing_key",
+      "affection_tier": "any",
+      "exp": "soft",
+      "posture": "book",
+      "motion": "curious_lean",
+      "zh": "唔……远方共鸣水晶的自由对话回路还没填上魔力密钥（API Key）呢！现在我也能用工坊原声陪你玩，点开设置填好密钥就能跟我随便聊啦！",
+      "ja": "うーん、共鳴水晶のおしゃべり回路に、まだ魔力の鍵が入ってないみたい。このままでも声は届けられるけど、設定でキーを入れてくれたら何でもお話しできるよ！"
+    }
+  ]
+}

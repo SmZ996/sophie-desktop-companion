@@ -154,6 +154,24 @@ class Win32Bridge {
           reason: String(msg.reason || "lost"),
         });
       }
+      return;
+    }
+
+    if (msg.type === "fg_telemetry") {
+      if (this.callbacks.onForegroundTelemetry) {
+        this.callbacks.onForegroundTelemetry({
+          process_name: String(msg.process_name || ""),
+          window_title: String(msg.window_title || ""),
+          idle_seconds: Number(msg.idle_seconds) || 0,
+          hwnd: Number(msg.hwnd) || 0,
+          pid: Number(msg.pid) || 0,
+          is_fullscreen: Boolean(msg.is_fullscreen),
+          left: typeof msg.left === "number" ? msg.left : null,
+          top: typeof msg.top === "number" ? msg.top : null,
+          right: typeof msg.right === "number" ? msg.right : null,
+          bottom: typeof msg.bottom === "number" ? msg.bottom : null,
+        });
+      }
     }
   }
 

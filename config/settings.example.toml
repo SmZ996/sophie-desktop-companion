@@ -1,0 +1,294 @@
+# 苏菲（Sophie Neuenmuller）桌面陪伴企划 · 配置模板 (Stage 2)
+# 首次运行或配置本地环境时，复制本文件为 `config/settings.toml`（已受 .gitignore 保护，严禁入库或打包）。
+
+[app]
+# 界面与字幕语言（固定中文气泡 + 地道日语配音双轨）
+locale = "zh-CN"
+# 当前激活的成长时代人设包与服装皮肤包（支持桌面面板热切换）
+active_era = "a17_novice"
+active_skin = "sophie_a17"
+# 是否已完成首次启动 3 步「炼金共鸣向导」
+first_run_completed = false
+# 开机自动唤醒苏菲（仅写当前用户级启动项 HKCU\...\Run，零管理员提权）
+auto_launch = false
+
+[server]
+host = "127.0.0.1"
+port = 18790
+ws_path = "/ws"
+log_level = "INFO"
+
+[ui]
+# 头顶对话气泡字号档位："normal" (14.5px) | "large" (16px) | "xlarge" (17.5px)
+bubble_font_tier = "normal"
+# 超过 6 行（约 140 字）自动折叠尾部并提供「展开 / 📖 在手账看全文」
+bubble_collapse_lines = 6
+bubble_collapse_chars = 140
+show_bubble_with_voice = true
+# 开启自动巡游后，苏菲每隔多少分钟在桌面上自动闪现换一次位置（默认 10 分钟低频不打扰）
+auto_roam_interval_minutes = 10
+
+[shortcuts]
+# 全部快捷键 100% 配置驱动，绝不写死 F8/F9 等游戏冲突热键
+toggle_chat = "Alt+Space"
+toggle_handbook = "Ctrl+Alt+H"
+emergency_mute = "Ctrl+Alt+M"
+
+# ==============================================================================
+# 运行时多模型协同大脑（「省心单接口一键包揽」+「5 职能槽位精细分工」）
+# ==============================================================================
+[models.primary]
+# kind: "openai_compatible" | "gemini"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = "SOPHIE_PRIMARY_API_KEY"
+api_key = ""
+model = ""
+
+[models.secondary]
+enabled = false
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key_env = "GEMINI_API_KEY"
+api_key = ""
+model = ""
+
+[models.providers.deepseek]
+kind = "openai_compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+api_key = ""
+
+[models.providers.gemini]
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key_env = "GEMINI_API_KEY"
+api_key = ""
+
+# 5 职能槽位独立配置（默认 enabled = false 跟随主模型；开启后每个槽位可单独填协议 + 接口地址 + API Key + 模型名，留空项自动继承主模型）
+[models.slot_overrides.fast_gate]
+# Slot A: 好感度异步 JSON 打分 / 陌生软件联网暗查浓缩 / 主动搭话初筛 / 漏标 [ja:...] 极速补译
+enabled = false
+source = "primary"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = ""
+api_key = ""
+model = ""
+
+[models.slot_overrides.visual_mind]
+# Slot B: 多模态看图感知（发图 / Ctrl+V 粘贴截图 / 一键看当前屏幕）
+enabled = false
+source = "primary"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = ""
+api_key = ""
+model = ""
+
+[models.slot_overrides.persona_replyer]
+# Slot C: 苏菲灵魂对白主槽（接收人设 + 四阶段认知锁 + 六级好感度态度 + 近期记忆，流式直达）
+enabled = false
+source = "primary"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = ""
+api_key = ""
+model = ""
+
+[models.slot_overrides.tool_planner]
+# Slot D: 工具与外部 MCP 编排槽（平时休眠 0 开销，仅命中工具意图时唤醒）
+enabled = false
+source = "primary"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = ""
+api_key = ""
+model = ""
+
+[models.slot_overrides.memory_archivist]
+# Slot E: 后台观测手账、长期记忆与「✦ 炼金配方灵光一闪」归档槽（空闲异步运行）
+enabled = false
+source = "primary"
+kind = "openai_compatible"
+base_url = ""
+api_key_env = ""
+api_key = ""
+model = ""
+
+# 各槽位推理超参数与自动回退预算
+[models.slots.fast_gate]
+temperature = 0.2
+max_tokens = 1024
+timeout_sec = 30.0
+condense_target_chars = 240
+
+[models.slots.visual_mind]
+temperature = 0.65
+max_tokens = 1536
+timeout_sec = 55.0
+
+[models.slots.persona_replyer]
+temperature = 0.82
+max_tokens = 1536
+timeout_sec = 55.0
+
+[models.slots.tool_planner]
+temperature = 0.2
+max_tokens = 1536
+timeout_sec = 55.0
+max_tool_rounds = 2
+
+[models.slots.memory_archivist]
+temperature = 0.2
+max_tokens = 2048
+timeout_sec = 65.0
+idle_trigger_seconds = 120
+
+# ==============================================================================
+# 双语流式语音（TTS）与离线真语音兜底
+# ==============================================================================
+[tts]
+# mode: "fish_audio" (在线苏菲专属日文声线) | "gpt_sovits" (本地 127.0.0.1:9880) | "bubble_only" (静音纯气泡)
+mode = "fish_audio"
+preferred_engine = "fish_audio"
+voice_language = "ja"
+first_chunk_timeout_sec = 10.0
+fallback_to_bubble_on_error = true
+mouth_envelope_hz = 30
+
+[tts.fish_audio]
+base_url = "https://api.fish.audio/v1/tts"
+api_key_env = "FISH_AUDIO_API_KEY"
+api_key = ""
+# 显式传免费档模型 header 防止零余额账号触发 HTTP 402
+model = "s2.1-pro-free"
+# 已试听锁定的苏菲专属日文声线：Sophie Neuenmuller (Atelier Sophie)
+reference_id = "4b0ce1a9f71f4551a8923b69a112705a"
+format = "mp3"
+latency = "balanced"
+proxy_url = ""
+
+[tts.gpt_sovits]
+base_url = "http://127.0.0.1:9880"
+endpoint = "/tts"
+default_ref_audio_path = ""
+default_prompt_text = ""
+prompt_lang = "ja"
+text_lang = "ja"
+media_type = "wav"
+gpt_weights_path = ""
+sovits_weights_path = ""
+
+[tts.gpt_sovits.emotion_refs]
+
+# ==============================================================================
+# 异世界感知、四阶段世界认知锁与主动搭话防碎碎念机制
+# ==============================================================================
+[perception]
+# 主动搭话频率："high" (活泼) | "normal" (自然，默认) | "quiet" (安静陪伴) | "off" (仅被动回应)
+banter_frequency = "normal"
+# 画面与图片识别总开关（关闭后隐藏传图/看屏幕按钮，不再向模型发送任何图片）
+vision_enabled = true
+# 主动搭话时是否允许顺带看一眼屏幕内存缩略图（默认关闭，仅内存处理从不落盘，自动避开隐私窗口）
+proactive_screen_enabled = false
+# 全屏/游戏陪玩自动检测开关与常见游戏进程白名单（命中持续 >=4s 弹出轻量询问卡）
+fullscreen_check_enabled = true
+focus_app_processes = [
+  "eldenring.exe",
+  "cyberpunk2077.exe",
+  "genshinimpact.exe",
+  "yuanshen.exe",
+  "starrail.exe",
+  "client-win64-shipping.exe",
+]
+# 重点部位触摸由主模型实时生成回复（头顶/脸颊/胸部/大腿/裙摆/足部；未配 Key 或出字前报错自动回退离线语音）
+llm_touch_enabled = true
+# 久坐专注提醒（分钟）与暂离归来招手阈值（分钟）
+focus_reminder_minutes = 45
+away_return_minutes = 15
+# 隐私窗口黑名单（进程名或标题命中大小写不敏感子串时立即跳过，绝不记录入库）
+privacy_window_blacklist = [
+  "1password",
+  "bitwarden",
+  "keepass",
+  "lastpass",
+  "bank",
+  "alipay",
+  "wechat pay",
+  "credential",
+  "password",
+  "incognito",
+  "inprivate",
+  "无痕",
+  "隐私窗口",
+]
+
+# ==============================================================================
+# 借鉴 MaiBot `feyumy.affection-system` 的六级搭档好感度系统
+# ==============================================================================
+[affection]
+initial_score = 10.0
+min_score = -20.0
+max_score = 100.0
+# 羁绊上限模式："warm_bestie" (温馨挚友上限) | "open_romance" (开放思慕微暧昧上限)
+relationship_cap_mode = "open_romance"
+# 勾选锁定后好感度数值固定在当前阶段不再因对话/触摸涨跌
+locked = false
+# 高位阻尼（>40 分后偶发拌嘴负面扣分 ×0.5）与连续负面阻尼
+high_tier_damping_threshold = 40.0
+high_tier_negative_multiplier = 0.5
+consecutive_negative_threshold = 3
+consecutive_negative_multiplier = 0.5
+eval_cooldown_seconds = 60
+daily_eval_limit = 45
+
+# ==============================================================================
+# 记忆手账数据库、本地嵌入语义增强（优雅降级 FTS5）、暗查联网与五孔插件/MCP 排插
+# ==============================================================================
+[memory]
+db_path = "data/sophie_companion.db"
+short_term_turns = 8
+archive_batch_turns = 8
+
+[embedding]
+# 是否启用本地嵌入语义向量增强（未启动 Ollama / 本地嵌入服务时 0 报错自动无缝降级为现有 FTS5 记忆模式）
+enabled = true
+# provider: "ollama" (默认，自动匹配 bge-m3 / bge-m3:567m) | "openai_compatible" (LM Studio / llama.cpp / vLLM /v1/embeddings)
+provider = "ollama"
+base_url = "http://127.0.0.1:11434"
+model = "bge-m3"
+api_key_env = ""
+api_key = ""
+# 进入游戏陪玩模式（companion_game）时自动通知 Ollama 切换 CPU 推理（num_gpu=0），零显存争抢
+game_mode_cpu_only = true
+# 混合召回权重（向量余弦相似度 + SQLite FTS5 字面 BM25）与近义记忆去重阈值
+bm25_weight = 0.45
+vector_weight = 0.55
+dedup_similarity_threshold = 0.90
+lru_cache_size = 256
+# 本地服务未启动时的静默熔断冷却秒数（冷却期内对话 0ms 直接走 FTS5，不重复傻等连接超时）
+offline_cooldown_sec = 30.0
+
+[search]
+# 陌生软件首次撞见暗查客观画面现象 & 聊天主动查资料
+enabled = true
+# provider: "duckduckgo" (免 Key 默认) | "bocha" | "tavily"
+provider = "duckduckgo"
+bocha_api_key_env = "BOCHA_API_KEY"
+bocha_api_key = ""
+tavily_api_key_env = "TAVILY_API_KEY"
+tavily_api_key = ""
+proxy_url = ""
+
+[plugins]
+enabled = [
+  "affection_system",
+  "web_search",
+  "example_media_control",
+]
+
+[mcp]
+# 外部标准 MCP 服务列表（可供 `plugins/` 或 `mcp_bridge` 透传给 Slot D）
+enabled = false
+servers = []

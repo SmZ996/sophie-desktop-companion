@@ -12,7 +12,6 @@ function createSophieTrayIcon() {
       return img.resize({ width: 16, height: 16 });
     }
   }
-  // Fallback 16x16 warm gold & burgundy alchemy emblem (BGRA)
   const size = 16;
   const buf = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -23,9 +22,9 @@ function createSophieTrayIcon() {
       const off = (y * size + x) * 4;
       if (dist <= 6.6) {
         const inner = dist <= 4.2;
-        buf[off] = inner ? 102 : 118;     // B
-        buf[off + 1] = inner ? 72 : 196;  // G
-        buf[off + 2] = inner ? 174 : 238; // R
+        buf[off] = inner ? 102 : 118;
+        buf[off + 1] = inner ? 72 : 196;
+        buf[off + 2] = inner ? 174 : 238;
         buf[off + 3] = 255;
       }
     }
@@ -37,7 +36,7 @@ class SophieTrayManager {
   constructor(initialState, callbacks) {
     this.callbacks = callbacks;
     this.tray = new Tray(createSophieTrayIcon());
-    this.tray.setToolTip("苏菲 · 炼金工房桌面陪伴 (Stage 1C)");
+    this.tray.setToolTip("苏菲 · 炼金工房桌面陪伴 (Stage 2)");
     this.tray.on("double-click", () => {
       if (this.callbacks.onSummonCenter) this.callbacks.onSummonCenter();
     });
@@ -64,14 +63,34 @@ class SophieTrayManager {
 
     const template = [
       {
-        label: `苏菲 A17 · ${dockDesc}`,
+        label: `苏菲 · ${dockDesc}`,
         enabled: false,
       },
+      {
+        label: "💬 呼出苏菲聊天框",
+        click: () => this.callbacks.onOpenPanel && this.callbacks.onOpenPanel("chat"),
+      },
+      {
+        label: "📖 打开《苏菲观测手账》",
+        click: () => this.callbacks.onOpenPanel && this.callbacks.onOpenPanel("handbook"),
+      },
+      {
+        label: "👗 时代人设与服装衣柜切换",
+        click: () => this.callbacks.onOpenPanel && this.callbacks.onOpenPanel("wardrobe"),
+      },
+      {
+        label: "⚙️ 共鸣设置中心（模型 / 语音 / 好感 / 快捷键）",
+        click: () => this.callbacks.onOpenPanel && this.callbacks.onOpenPanel("settings"),
+      },
+      {
+        label: "✨ 重新打开 3 步炼金共鸣向导",
+        click: () => this.callbacks.onOpenPanel && this.callbacks.onOpenPanel("wizard"),
+      },
+      { type: "separator" },
       {
         label: "✦ 唤回屏幕中央（防丢兜底）",
         click: () => this.callbacks.onSummonCenter(),
       },
-      { type: "separator" },
       {
         label: "✦ 等比全身 2.5D 形态",
         type: "radio",
@@ -121,6 +140,10 @@ class SophieTrayManager {
         click: () => this.callbacks.onSleepPose(),
       },
       { type: "separator" },
+      {
+        label: "🔇 紧急静音 / 切断当前说话",
+        click: () => this.callbacks.onEmergencyMute && this.callbacks.onEmergencyMute(),
+      },
       {
         label: "锁定全穿透（游戏/绘画防误触）",
         type: "checkbox",
@@ -180,10 +203,16 @@ class SophieTrayManager {
         ],
       },
       {
-        label: "展开手账调试抽屉（姿态/12表情）",
+        label: "展开动作/12表情调试抽屉",
         type: "checkbox",
         checked: Boolean(state.drawerOpen),
         click: () => this.callbacks.onToggleDrawer(),
+      },
+      {
+        label: "开机自动唤醒苏菲",
+        type: "checkbox",
+        checked: Boolean(state.autoLaunch),
+        click: () => this.callbacks.onToggleAutoLaunch && this.callbacks.onToggleAutoLaunch(),
       },
       { type: "separator" },
       {

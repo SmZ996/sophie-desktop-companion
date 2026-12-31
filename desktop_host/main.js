@@ -15,8 +15,10 @@
  * - Persistent `pet_state.json` state store.
  */
 
-const { app, BrowserWindow, ipcMain, screen } = require("electron");
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } = require("electron");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 const { Win32Bridge } = require("./win32_bridge");
 const { SophieTrayManager } = require("./tray");
@@ -31,18 +33,28 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const WEB_INDEX_HTML = path.resolve(REPO_ROOT, "web_25d", "index.html");
 const PET_STATE_PATH = path.resolve(REPO_ROOT, "pet_state.json");
 
-const BASE_STAGE_W = 540;
-const BASE_STAGE_H = 680;
-const DRAWER_EXTRA_W = 396;
+const BASE_STAGE_W = 560;
+const BASE_STAGE_H = 810;
+const DRAWER_EXTRA_W = 436;
 const MIN_SCALE = 0.65;
 const MAX_SCALE = 1.55;
+
+const PREFERRED_PYTHON = "E:\\Python3.14\\python.exe";
+const CORE_HOST = "127.0.0.1";
+const CORE_PORT = Number(process.env.SOPHIE_CORE_PORT || 18790);
+let coreProcess = null;
+let keyboardFocusGranted = false;
+let activeShortcutStatus = {};
+let latestFgSample = { process_name: "", window_title: "" };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-// Ensure single instance in normal desktop runs
-if (!IS_SMOKE_TEST) {
+// Ensure single instance in normal desktop runs; isolate userData during --smoke-test so a live pet isn't disturbed!
+if (IS_SMOKE_TEST) {
+  app.setPath("userData", path.resolve(REPO_ROOT, "build_tmp", ".smoke_userdata"));
+} else {
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
     app.quit();
@@ -73,6 +85,34 @@ let latestHover = {
 let cachedDesktopWindowsDip = [];
 let activeDrag = null;
 const physicalButtons = { left: false, right: false, middle: false };
+let characterTapStreak = { count: 0, lastAt: 0, x: 0, y: 0 };
+
+function handleCleanCharacterTap(screenX, screenY, localX, localY, zone) {
+  const now = Date.now();
+  const nearPrev =
+    now - characterTapStreak.lastAt <= 380 &&
+    Math.hypot(screenX - characterTapStreak.x, screenY - characterTapStreak.y) <= 36;
+  characterTapStreak = {
+    count: nearPrev ? characterTapStreak.count + 1 : 1,
+    lastAt: now,
+    x: screenX,
+    y: screenY,
+  };
+  // Single click only reveals the bottom hover pill silently (zero accidental touch speech when grabbing/moving!);
+  // Double-click (and rapid >=2 streak for Q-version juggling) triggers touch interaction!
+  if (characterTapStreak.count >= 2) {
+    sendHostCommand({
+      cmd: "character_tap",
+      localX,
+      localY,
+      zone,
+    });
+  } else {
+    sendHostCommand({
+      cmd: "reveal_pill_only",
+    });
+  }
+}
 
 const DEFAULT_STATE = {
   version: 1,
@@ -92,6 +132,7 @@ const DEFAULT_STATE = {
   lockedClickThrough: false,
   drawerOpen: false,
   hibernated: false,
+  autoLaunch: false,
 };
 
 let state = loadPetState();
@@ -169,12 +210,12 @@ function getChibiAnchors(scaleVal = state.scale) {
   const { stageW, stageH } = getStageSize(scaleVal, false);
   return {
     freeX: Math.round(stageW * 0.5),
-    freeY: Math.round(stageH * 0.82),
+    freeY: Math.round(stageH * 0.85),
     dragX: Math.round(stageW * 0.5),
-    dragY: Math.round(stageH * 0.46),
+    dragY: Math.round(stageH * 0.50),
     perchX: Math.round(stageW * 0.5),
-    perchY: Math.round(stageH * 0.68),
-    sideY: Math.round(stageH * 0.54),
+    perchY: Math.round(stageH * 0.72),
+    sideY: Math.round(stageH * 0.58),
     // Distance from collar (452) to boots (990) and seat (738) in CSS px (baseHeightCss = 278)
     collarToFeetPx: Math.round(538 * (278 / 905) * scaleVal),
     collarToSeatPx: Math.round(286 * (278 / 905) * scaleVal),
@@ -284,7 +325,7 @@ function sendHostCommand(cmdObj) {
 function applyIgnoreMouse(ignore) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const effectiveIgnore =
-    activeDrag !== null
+    activeDrag !== null || keyboardFocusGranted
       ? false
       : state.lockedClickThrough || state.hibernated
       ? true
@@ -294,6 +335,168 @@ function applyIgnoreMouse(ignore) {
   // Single-argument setIgnoreMouseEvents avoids Windows Electron `{ forward: true }` hook lag!
   mainWindow.setIgnoreMouseEvents(effectiveIgnore);
   win32Bridge?.syncIgnoreMouse(effectiveIgnore);
+}
+
+function setKeyboardInteractiveFocus(wantFocus) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const desired = Boolean(wantFocus) && !state.hibernated && !state.lockedClickThrough;
+  if (keyboardFocusGranted === desired) return;
+  keyboardFocusGranted = desired;
+  if (desired) {
+    applyIgnoreMouse(false);
+    mainWindow.setFocusable(true);
+    mainWindow.focus();
+    scrubWindowGdi(mainWindow);
+  } else {
+    try {
+      mainWindow.blur();
+      mainWindow.setFocusable(false);
+    } catch (_err) {}
+    scrubWindowGdi(mainWindow);
+    lastIgnoreMouse = null;
+    applyIgnoreMouse(latestHover.ignore);
+  }
+}
+
+function spawnCompanionCoreDaemon() {
+  if (coreProcess) return;
+  const pyExe = fs.existsSync(PREFERRED_PYTHON) ? PREFERRED_PYTHON : "python";
+  try {
+    const env = {
+      ...process.env,
+      PYTHONIOENCODING: "utf-8",
+      PYTHONUTF8: "1",
+      PYTHONPATH: REPO_ROOT + (process.env.PYTHONPATH ? ";" + process.env.PYTHONPATH : ""),
+    };
+    const child = spawn(
+      pyExe,
+      ["-X", "utf8", "-m", "companion_core.server", "--host", CORE_HOST, "--port", String(CORE_PORT)],
+      {
+        cwd: REPO_ROOT,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env,
+      }
+    );
+    coreProcess = child;
+    child.on("exit", () => {
+      if (coreProcess === child) coreProcess = null;
+    });
+    child.on("error", () => {
+      if (coreProcess === child) coreProcess = null;
+    });
+  } catch (_err) {
+    coreProcess = null;
+  }
+}
+
+function stopCompanionCoreDaemon() {
+  const proc = coreProcess;
+  coreProcess = null;
+  if (!proc) return;
+  try {
+    if (!proc.killed) proc.kill();
+  } catch (_err) {}
+}
+
+function checkCoreHealthOnce() {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: CORE_HOST, port: CORE_PORT, path: "/health", timeout: 800 },
+      (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => {
+          resolve(res.statusCode === 200 && body.includes('"ok": true'));
+        });
+      }
+    );
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function ensureCompanionCoreReady(maxWaitMs = 6000) {
+  if (await checkCoreHealthOnce()) return true;
+  spawnCompanionCoreDaemon();
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    if (await checkCoreHealthOnce()) return true;
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  return false;
+}
+
+function registerConfiguredShortcuts(shortcutMap = {}) {
+  try {
+    globalShortcut.unregisterAll();
+  } catch (_err) {}
+
+  const actions = {
+    toggle_chat: () => {
+      if (state.hibernated) toggleHibernate();
+      sendHostCommand({ cmd: "shortcut_trigger", action: "toggle_chat" });
+    },
+    toggle_handbook: () => {
+      if (state.hibernated) toggleHibernate();
+      toggleDrawer(true);
+      sendHostCommand({ cmd: "shortcut_trigger", action: "toggle_handbook" });
+    },
+    emergency_mute: () => {
+      sendHostCommand({ cmd: "shortcut_trigger", action: "emergency_mute" });
+    },
+  };
+
+  const statusOut = {};
+  const seenAccels = new Set();
+  for (const [key, handler] of Object.entries(actions)) {
+    const accel = String(shortcutMap[key] || "").trim();
+    if (!accel) {
+      statusOut[key] = { accelerator: "", registered: false, conflict: false };
+      continue;
+    }
+    const low = accel.toLowerCase();
+    if (low === "f8" || low === "f9") {
+      statusOut[key] = {
+        accelerator: accel,
+        registered: false,
+        conflict: true,
+        reason: "已拦截 F8/F9 全局键以防 FPS/塔科夫按键冲突",
+      };
+      continue;
+    }
+    if (seenAccels.has(low)) {
+      statusOut[key] = {
+        accelerator: accel,
+        registered: false,
+        conflict: true,
+        reason: "与本软件内其他快捷键重复",
+      };
+      continue;
+    }
+    seenAccels.add(low);
+    try {
+      const ok = globalShortcut.register(accel, handler);
+      statusOut[key] = {
+        accelerator: accel,
+        registered: Boolean(ok),
+        conflict: !ok,
+        reason: ok ? "" : "该热键已被系统或其他软件占用",
+      };
+    } catch (_err) {
+      statusOut[key] = {
+        accelerator: accel,
+        registered: false,
+        conflict: true,
+        reason: "快捷键格式无效",
+      };
+    }
+  }
+  activeShortcutStatus = statusOut;
+  return statusOut;
 }
 
 // =============================================================================
@@ -663,14 +866,15 @@ async function handlePhysicalButtonDown(ev) {
 
   if (!overCharacter) return;
 
-  // Fast micro-tap released while async hit-test resolved
+  const downAt = Date.now();
+
+  // Fast micro-tap released while async hit-test resolved: re-verify live cursor distance & duration!
   if (!physicalButtons.left) {
-    sendHostCommand({
-      cmd: "character_tap",
-      localX,
-      localY,
-      zone,
-    });
+    const liveNow = screen.getCursorScreenPoint();
+    const moved = Math.hypot(liveNow.x - cursor.x, liveNow.y - cursor.y);
+    if (moved < 6 && Date.now() - downAt < 260) {
+      handleCleanCharacterTap(liveNow.x, liveNow.y, localX, localY, zone);
+    }
     return;
   }
 
@@ -678,12 +882,13 @@ async function handlePhysicalButtonDown(ev) {
   activeDrag = {
     kind: state.form === "chibi" ? "chibi" : "full",
     button: "left",
+    downAt,
     startedMove: false,
     startCursorX: cursor.x,
     startCursorY: cursor.y,
     lastCursorX: cursor.x,
     lastCursorY: cursor.y,
-    lastTickAt: Date.now(),
+    lastTickAt: downAt,
     startLocalX: localX,
     startLocalY: localY,
     zone,
@@ -720,14 +925,20 @@ function handlePhysicalButtonUp(button) {
     return;
   }
 
-  // Short click without drag -> fire touch hit-zone interaction!
-  if (!finished.startedMove || finished.maxMovePx < 7) {
-    sendHostCommand({
-      cmd: "character_tap",
-      localX: finished.startLocalX,
-      localY: finished.startLocalY,
-      zone: finished.zone,
-    });
+  // Live cursor & hold-duration check on release so slow/short drags NEVER misfire as character taps!
+  const upCursor = screen.getCursorScreenPoint();
+  const finalMovePx = Math.max(
+    finished.maxMovePx || 0,
+    Math.hypot(upCursor.x - finished.startCursorX, upCursor.y - finished.startCursorY)
+  );
+  const holdMs = Date.now() - (finished.downAt || Date.now());
+
+  if (!finished.startedMove && finalMovePx < 6 && holdMs < 260) {
+    handleCleanCharacterTap(upCursor.x, upCursor.y, finished.startLocalX, finished.startLocalY, finished.zone);
+    return;
+  }
+  characterTapStreak.count = 0;
+  if (!finished.startedMove) {
     return;
   }
 
@@ -1127,7 +1338,7 @@ function createMainWindow() {
     mainWindow = null;
   });
 
-  const query = { desktop: "1", v: "12" };
+  const query = { desktop: "1", v: "15", corePort: String(CORE_PORT) };
   if (IS_SMOKE_TEST) query.smoke = "1";
   void mainWindow.loadFile(WEB_INDEX_HTML, { query });
 }
@@ -1138,7 +1349,113 @@ function setupIpc() {
     stageSize: getStageSize(),
     chibiAnchors: getChibiAnchors(),
     isSmokeTest: IS_SMOKE_TEST,
+    coreEndpoint: `http://${CORE_HOST}:${CORE_PORT}`,
+    coreWsUrl: `ws://${CORE_HOST}:${CORE_PORT}/ws`,
+    shortcutStatus: activeShortcutStatus,
   }));
+
+  ipcMain.handle("sophie:get-core-endpoint", async () => {
+    const ready = await ensureCompanionCoreReady(4000);
+    return {
+      ready,
+      httpBase: `http://${CORE_HOST}:${CORE_PORT}`,
+      wsUrl: `ws://${CORE_HOST}:${CORE_PORT}/ws`,
+    };
+  });
+
+  ipcMain.on("sophie:set-keyboard-focus", (_ev, wantFocus) => {
+    if (IS_SMOKE_TEST) return;
+    setKeyboardInteractiveFocus(Boolean(wantFocus));
+  });
+
+  ipcMain.handle("sophie:register-shortcuts", (_ev, shortcutMap) => {
+    if (IS_SMOKE_TEST) return {};
+    return registerConfiguredShortcuts(shortcutMap && typeof shortcutMap === "object" ? shortcutMap : {});
+  });
+
+  ipcMain.handle("sophie:capture-screen", async () => {
+    if (IS_SMOKE_TEST) return { ok: false, error: "smoke_test" };
+    try {
+      const hay = `${latestFgSample.process_name || ""} ${latestFgSample.window_title || ""}`.toLowerCase();
+      const privacyKeywords = [
+        "bitwarden",
+        "1password",
+        "keepass",
+        "password",
+        "密码",
+        "网银",
+        "无痕",
+        "incognito",
+        "inprivate",
+      ];
+      if (privacyKeywords.some((kw) => hay.includes(kw))) {
+        return {
+          ok: false,
+          blocked: "privacy",
+          error: "当前窗口涉及密码或无痕隐私保护，苏菲已主动闭眼回避，未截取画面～",
+        };
+      }
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1920, height: 1080 },
+      });
+      if (!sources || !sources.length) {
+        return { ok: false, error: "未获取到当前屏幕画面" };
+      }
+      // Match the monitor where the user's active foreground window actually lives (fallback to Sophie's monitor)
+      let targetDisp =
+        mainWindow && !mainWindow.isDestroyed()
+          ? screen.getDisplayMatching(mainWindow.getBounds())
+          : screen.getPrimaryDisplay();
+      let fgDip = null;
+      if (
+        typeof latestFgSample.left === "number" &&
+        typeof latestFgSample.right === "number" &&
+        latestFgSample.right - latestFgSample.left >= 240 &&
+        latestFgSample.bottom - latestFgSample.top >= 180
+      ) {
+        fgDip = physRectToDip(latestFgSample);
+        targetDisp = screen.getDisplayMatching({
+          x: fgDip.left,
+          y: fgDip.top,
+          width: fgDip.width,
+          height: fgDip.height,
+        });
+      }
+
+      let targetSource = sources[0];
+      if (sources.length > 1 && targetDisp) {
+        const matched = sources.find((s) => String(s.display_id) === String(targetDisp.id));
+        if (matched) targetSource = matched;
+      }
+
+      let img = targetSource.thumbnail;
+      const imgSize = img.getSize();
+      // Crop directly to the active foreground window so background split-screen apps & taskbar don't distract Vision LLM!
+      if (fgDip && targetDisp && !latestFgSample.is_fullscreen && imgSize.width >= 320 && imgSize.height >= 240) {
+        const db = targetDisp.bounds;
+        const scaleX = imgSize.width / Math.max(1, db.width);
+        const scaleY = imgSize.height / Math.max(1, db.height);
+        const cx = clamp(Math.round((fgDip.left - db.x) * scaleX), 0, imgSize.width - 1);
+        const cy = clamp(Math.round((fgDip.top - db.y) * scaleY), 0, imgSize.height - 1);
+        const cw = clamp(Math.round(fgDip.width * scaleX), 1, imgSize.width - cx);
+        const ch = clamp(Math.round(fgDip.height * scaleY), 1, imgSize.height - cy);
+        if (cw >= 280 && ch >= 200) {
+          img = img.crop({ x: cx, y: cy, width: cw, height: ch });
+        }
+      }
+
+      const jpgBuf = img.toJPEG(80);
+      return {
+        ok: true,
+        name: "当前活动窗口画面.jpg",
+        mime_type: "image/jpeg",
+        data: `data:image/jpeg;base64,${jpgBuf.toString("base64")}`,
+      };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  });
 
   ipcMain.on("sophie:report-hover-hit", (_ev, report) => {
     if (!report || typeof report !== "object") return;
@@ -1177,6 +1494,10 @@ function setupIpc() {
       state.autoRoam = patch.autoRoam;
       changed = true;
     }
+    if (typeof patch.autoLaunch === "boolean" && state.autoLaunch !== patch.autoLaunch) {
+      state.autoLaunch = patch.autoLaunch;
+      changed = true;
+    }
     if (changed) {
       scheduleSavePetState();
       broadcastState();
@@ -1206,15 +1527,17 @@ function setupIpc() {
       const wins = await refreshDesktopWindowsCache();
       const bounds = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : null;
       const hwnd = readWindowHwndNumber(mainWindow);
+      const coreReady = await checkCoreHealthOnce();
       const teleportRes = teleportWindowAcrossDesktop(1);
       const sideRes = await triggerQuickDock("side_right");
       const freeRes = await triggerQuickDock("free");
 
       const fullReport = {
-        ok: Boolean(rendererReport && rendererReport.ok),
+        ok: Boolean(rendererReport && rendererReport.ok && coreReady),
         timestamp: new Date().toISOString(),
         hwnd,
         win32BridgeReady: Boolean(win32Bridge && win32Bridge.isReady()),
+        companionCoreReady: coreReady,
         detectedVisibleWindowsCount: wins.length,
         sampleWindows: wins.slice(0, 5).map((w) => ({
           title: w.title,
@@ -1255,6 +1578,12 @@ function cleanupAndQuit(exitCode = 0) {
   }
   savePetStateNow();
   try {
+    globalShortcut.unregisterAll();
+  } catch (_err) {}
+  try {
+    stopCompanionCoreDaemon();
+  } catch (_err) {}
+  try {
     win32Bridge?.dispose();
   } catch (_err) {}
   try {
@@ -1267,6 +1596,10 @@ app.on("before-quit", () => {
   if (!cleaningUp) {
     savePetStateNow();
     if (cursorPollTimer) clearInterval(cursorPollTimer);
+    try {
+      globalShortcut.unregisterAll();
+    } catch (_err) {}
+    stopCompanionCoreDaemon();
     win32Bridge?.dispose();
   }
 });
@@ -1275,7 +1608,9 @@ app.on("window-all-closed", () => {
   cleanupAndQuit(0);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await ensureCompanionCoreReady(5500);
+
   win32Bridge = new Win32Bridge({
     onReady: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1284,6 +1619,16 @@ app.whenReady().then(() => {
       }
     },
     onButtonDown: (ev) => {
+      // Clicking anywhere outside Sophie's window while chat/settings had keyboard focus releases focus back cleanly!
+      if (keyboardFocusGranted && mainWindow && !mainWindow.isDestroyed()) {
+        const cursor = screen.getCursorScreenPoint();
+        const b = mainWindow.getContentBounds();
+        const inside = cursor.x >= b.x && cursor.x <= b.x + b.width && cursor.y >= b.y && cursor.y <= b.y + b.height;
+        if (!inside) {
+          setKeyboardInteractiveFocus(false);
+          sendHostCommand({ cmd: "outside_desktop_click" });
+        }
+      }
       void handlePhysicalButtonDown(ev);
     },
     onButtonUp: (btn) => {
@@ -1295,12 +1640,33 @@ app.whenReady().then(() => {
     onPerchLost: (info) => {
       detachPerchWithRecovery(info.reason);
     },
+    onForegroundTelemetry: (sample) => {
+      if (sample && typeof sample === "object") {
+        latestFgSample = sample;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("sophie:fg-telemetry", sample);
+      }
+    },
   });
 
   setupIpc();
   createMainWindow();
 
   trayManager = new SophieTrayManager(state, {
+    onOpenPanel: (panelName) => {
+      if (state.hibernated) toggleHibernate();
+      if (panelName === "handbook" || panelName === "settings" || panelName === "wardrobe") {
+        toggleDrawer(true);
+      }
+      sendHostCommand({ cmd: "open_companion_panel", panel: panelName });
+    },
+    onEmergencyMute: () => {
+      sendHostCommand({ cmd: "shortcut_trigger", action: "emergency_mute" });
+    },
+    onToggleAutoLaunch: () => {
+      sendHostCommand({ cmd: "toggle_auto_launch" });
+    },
     onSummonCenter: () => summonToScreenCenter(),
     onSetForm: (targetForm) => {
       sendHostCommand({ cmd: "set_form", form: targetForm });
