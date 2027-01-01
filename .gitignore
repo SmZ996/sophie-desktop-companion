@@ -43,6 +43,9 @@ build_tmp/*_sheet.jpg
 build_tmp/a17_full/diag_*.jpg
 build_tmp/a17_full/qa_*.jpg
 
+# Local-only experience notes & internal design drafts
+/local_notes/
+
 # OS & editor artifacts
 Thumbs.db
 Desktop.ini
