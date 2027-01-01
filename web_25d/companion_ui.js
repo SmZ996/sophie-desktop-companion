@@ -1281,6 +1281,46 @@
       await refreshHandbookUI();
     });
 
+    const OFFLINE_FALLBACK_SKINS = [
+      {
+        skin_id: "sophie_a17",
+        name: "A17 经典青蓝炼金外套（初版清爽动画风）",
+        description: "全身同源赛璐璐线条，长句对口型与全表情切换协调顺眼",
+        era_tags: ["a17_novice", "a19_teacher"],
+        full_25d_manifest: "assets/skins/sophie_a17_full/manifest.json?v=24",
+        chibi_manifest: "assets/skins/sophie_a17_chibi/manifest.json?v=24",
+        preview_badge: "默认 · 动态顺眼",
+      },
+      {
+        skin_id: "sophie_a17_noco",
+        name: "A17 经典青蓝炼金外套（官方动画/Live2D 幼态精修版）",
+        description: "初版深酒红发色与中段高光 + 右侧饱满厚发外挂双细发环 + 短下庭小尖下巴与上酒红下暖金瞳",
+        era_tags: ["a17_novice", "a19_teacher"],
+        full_25d_manifest: "assets/skins/sophie_a17_noco_full/manifest.json?v=24",
+        chibi_manifest: "assets/skins/sophie_a17_chibi/manifest.json?v=24",
+        preview_badge: "可替换 · 幼态精修",
+      },
+    ];
+    let skinSwitchBusy = false;
+
+    async function applyActiveSkinToEngines(skinObj) {
+      if (!skinObj || skinSwitchBusy) return;
+      skinSwitchBusy = true;
+      try {
+        if (skinObj.full_25d_manifest && fullEngine && typeof fullEngine.loadManifest === "function") {
+          await fullEngine.loadManifest(skinObj.full_25d_manifest);
+        }
+        if (skinObj.chibi_manifest && chibi && typeof chibi.loadManifest === "function") {
+          await chibi.loadManifest(skinObj.chibi_manifest);
+        }
+        updateFloatingOverlays();
+      } catch (err) {
+        console.error("切换皮肤图层清单异常:", err);
+      } finally {
+        skinSwitchBusy = false;
+      }
+    }
+
     function renderWardrobeAndPlugins(boot) {
       if (!boot) return;
       const activeEraId = boot.active_era ? boot.active_era.era_id : "a17_novice";
@@ -1322,20 +1362,35 @@
             <span>${escapeHtml(sk.name)}</span>
             <span class="val-badge">${escapeHtml(sk.preview_badge || "双形态")}</span>
           </div>
-          <div class="era-card-desc">配套 58 层等比全身 WebGL2 + 16 层二头身 Q 版果冻物理</div>
+          <div class="era-card-desc">${escapeHtml(sk.description || "配套 58 层等比全身 WebGL2 + 16 层二头身 Q 版果冻物理")}</div>
         </div>`
         )
         .join("");
       skinList.querySelectorAll("[data-switch-skin]").forEach((card) => {
         card.addEventListener("click", async () => {
+          const nextSkinId = card.dataset.switchSkin;
+          if (!nextSkinId || skinSwitchBusy) return;
           const res = await apiPost("/api/era-skin/switch", {
             era_id: activeEraId,
-            skin_id: card.dataset.switchSkin,
+            skin_id: nextSkinId,
           });
-          if (res.ok) {
+          if (res.ok && res.active_skin) {
             bootstrapData.active_skin = res.active_skin;
+            await applyActiveSkinToEngines(res.active_skin);
             renderWardrobeAndPlugins(bootstrapData);
-            showSmartBubble("换装确认完毕！当前对话记忆保持不断连哦～", 3200);
+            showSmartBubble(`换装确认完毕！已切换为「${res.active_skin.name}」，当前对话记忆保持不断连哦～`, 3200);
+          } else {
+            // Standalone offline preview fallback (without Python companion_core server)
+            const localSkin = (boot.skins || OFFLINE_FALLBACK_SKINS).find((s) => s.skin_id === nextSkinId);
+            if (localSkin) {
+              try {
+                localStorage.setItem("sophie_offline_skin_id", nextSkinId);
+              } catch (_e) {}
+              boot.active_skin = localSkin;
+              await applyActiveSkinToEngines(localSkin);
+              renderWardrobeAndPlugins(boot);
+              showSmartBubble(`已切换为「${localSkin.name}」～`, 2800);
+            }
           }
         });
       });
@@ -2144,6 +2199,10 @@
           activeEraTitle = p.active_era.short_title || p.active_era.name;
           speechSpeaker.textContent = activeEraTitle;
         }
+        if (p.active_skin) {
+          if (bootstrapData) bootstrapData.active_skin = p.active_skin;
+          void applyActiveSkinToEngines(p.active_skin);
+        }
       }
     }
 
@@ -2238,6 +2297,9 @@
           bootstrapData = await resp.json();
           if (bootstrapData.ok) {
             populateSettingsForm(bootstrapData.settings);
+            if (bootstrapData.active_skin) {
+              await applyActiveSkinToEngines(bootstrapData.active_skin);
+            }
             if (bootstrapData.embedding_status) renderEmbeddingStatusUI(bootstrapData.embedding_status);
             if (bootstrapData.game_companion) syncGameCompanionUI(bootstrapData.game_companion);
             renderWardrobeAndPlugins(bootstrapData);
@@ -2254,7 +2316,22 @@
           }
         }
       } catch (_e) {
-        // Standalone static preview without Python server running: offline pre-baked Japanese voices remain 100% playable!
+        // Standalone static preview without Python server running: offline pre-baked Japanese voices & Wardrobe dual-skin switching remain 100% usable!
+        let savedSkinId = "sophie_a17";
+        try {
+          savedSkinId = localStorage.getItem("sophie_offline_skin_id") || "sophie_a17";
+        } catch (_err) {}
+        const offlineActiveSkin =
+          OFFLINE_FALLBACK_SKINS.find((s) => s.skin_id === savedSkinId) || OFFLINE_FALLBACK_SKINS[0];
+        bootstrapData = {
+          active_era: { era_id: "a17_novice", name: "初代新手炼金期", short_title: "苏菲 · 初代新手期", age_desc: "16 岁", source_work: "苏菲的炼金工房", affection_multiplier: 1.0 },
+          eras: [{ era_id: "a17_novice", name: "初代新手炼金期", short_title: "苏菲 · 初代新手期", age_desc: "16 岁", source_work: "苏菲的炼金工房", affection_multiplier: 1.0 }],
+          active_skin: offlineActiveSkin,
+          skins: OFFLINE_FALLBACK_SKINS,
+          plugins: [],
+        };
+        await applyActiveSkinToEngines(offlineActiveSkin);
+        renderWardrobeAndPlugins(bootstrapData);
       }
       connectWebSocket();
     }

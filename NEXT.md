@@ -9,7 +9,7 @@
 - **Stage 1B（`A17` 同款二头身 Q 版多姿态资产 + WebGL2 连续网格果冻弹簧物理 + 本体↔Q版变身沙盒）**：`已完成（driver-accepted，tag: stage1b-dual-form-chibi）`
 - **Stage 1C / 1C.1（Windows 无焦点透明穿透悬浮宿主 + 全桌面炼金闪现巡游 + 真实窗口顶边自动吸附 + 浅色桌面壁纸镂空精修 · First Playable 首版闭环）**：`已完成（driver-accepted，tag: stage1c.1-driver-accepted）`
 - **Stage 2（异世界陪伴大脑 · 5 槽位多模型路由 + 认知锁&好感度双轴系统 + 双语流式/44条离线真语音 + 游戏陪玩&活动窗口裁切看屏 + 全区域双击触摸&主模型触摸回复 + 本地嵌入向量混合记忆优雅降级 + 五孔插件/MCP 排插 + Claude 13 项 UI 防呆打磨）**：`已完成（driver-accepted，tag: stage2-driver-accepted）`
-  - **一键启动入口（`?v=18` 全链路缓存号同步，已合入本地嵌入向量记忆接口 + 优雅降级 FTS5、全区域双击防拖拽误触、活动窗口高分裁切看屏与 Fish 持久连接池）**：
+  - **一键启动入口（`?v=24` 全链路缓存号同步，已合入本地嵌入向量记忆接口 + 优雅降级 FTS5、全区域双击防拖拽误触、活动窗口高分裁切看屏、Fish 持久连接池及 `A17` 双皮肤 WebGL2 零闪烁热切换）**：
     - 桌面悬浮陪伴 + 共鸣大脑模式：双击根目录 [`启动苏菲桌面陪伴.bat`](启动苏菲桌面陪伴.bat)（自动清除 `ELECTRON_RUN_AS_NODE`，无感拉起本地 `127.0.0.1:18790` `companion_core` 后端与无焦点透明穿透悬浮窗）；
     - 网页调试沙盒模式：双击根目录 [`启动2.5D预览.bat`](启动2.5D预览.bat)（即使不跑后端也能完整播放 44 条内置离线日文真语音与实时三段口型同步）。
   - **`Stage 2` 六大落地交付物**：
@@ -46,11 +46,35 @@
       - 真实 Electron 35.7.5 桌面宿主 `--smoke-test`（`?v=18`，隔离端口 `18794`）：`SMOKE_EXIT=0`，`win32BridgeReady: true`，`companionCoreReady: true`，`fullLayers: 58`，`chibiLayers: 16`，`companionUiReady: true`，退出零残留；
       - 驾驶员完成桌面日常挂机、双语聊天配音、全区域双击触摸、主动看屏、游戏陪玩试玩与本地嵌入降级全流程实机验收，确认 `Stage 2` 完结封版（`driver-accepted`）；所有实战经验与 10 条跨项目避坑铁律已沉淀入 [`2.5D立绘动态化实验总结与避坑手册.md`](2.5D立绘动态化实验总结与避坑手册.md) 第 7~8 节。
 
-## 2. 当前所处关卡与下一步（Stage 3 待命）
+- **Stage 3.0（`A17` 双皮肤 WebGL2 零闪烁热切换架构 + 官方动画/Live2D 幼态精修皮肤 `sophie_a17_noco` `v1.5-C` · `?v=24`）**：`已完成（driver-accepted）`
+  - **双皮肤并存与零泄漏热切换交付物**：
+    1. **主皮肤 `skins/sophie_a17/`（默认 · 初版清爽动画风）**：`web_25d/assets/skins/sophie_a17_full/` 与 `tools/build_full_a17.py` 100% 保持 `Stage 1A.2` 标杆原态不变，全身同源赛璐璐线条，长句对口型与全表情切换稳定顺眼；
+    2. **可替换精修皮肤 `skins/sophie_a17_noco/`（官方动画/Live2D 幼态精修版 `v1.5-C`）**：`web_25d/assets/skins/sophie_a17_noco_full/`（58 层，`manifest.json` `version: 1A.5-official-live2d-v1.5`）+ `tools/build_full_a17_noco.py`；在保留初版深酒红发色、刘海中段水平天使环高光（防头顶高光显大脑门）及右侧饱满厚发平衡侧马尾重心三大动态顺眼要素的基础上，融合右侧外挂双细发环、16 岁短下庭小尖下巴、高拱饱满圆弧上睫毛自然半包「上酒红→下暖金琥珀」渐变虹膜，消除切件上三白瞪眼、鼻梁粉灰暗影与刘海缝隙薄横眉重影；
+    3. **WebGL2 无闪烁热切换与显存零泄漏（`sophie25d.js` + `sophie_chibi.js` + `companion_ui.js`）**：引擎动态读取当前皮肤 `manifest.json` 的 `anchors / mouth` 五官锚点；切换衣柜卡片时后台预加载新纹理与深度图、就绪后单帧原子切换，并通过 `_disposeLayerList` 完整 `gl.deleteTexture / deleteVertexArray / deleteBuffer` 释放旧显存；同时支持桌面陪伴后端 `/api/era-skin/switch` 持久化与纯离线网页预览 `localStorage` 回退。
 
-1. **已完成底座**：`Stage 0` → `Stage 1A/1B/1C.1`（双形态 2.5D/Q版无焦点穿透桌宠）→ `Stage 2`（异世界陪伴大脑、双语语音、游戏陪玩、双击触摸与混合记忆底座）已全部验收落档（`tag: stage2-driver-accepted`）。
-2. **下一阶段（`Stage 3` · 多时代人设与多套换装内容批量扩充）**：
+## 2. 当前工作区 Git 状态与下一步待命（Stage 3 / Stage 4）
+
+1. **当前 Git 基线说明**：
+   - `Stage 2` 已推送基线：`a0a6fba`（`tag: stage2-driver-accepted`）；
+   - `Stage 3.0` 双皮肤热切换、`sophie_a17_noco` `v1.5-C` 幼态精修皮肤（`?v=24`，含 `build_tmp/a17_head_v15` 7 张 `02/03` 重建母版图）及 [`Stage4_陪伴深度进化与桌面生命力升级企划案.md`](Stage4_陪伴深度进化与桌面生命力升级企划案.md) 已完成干净提交归档（`tag: stage3.0-driver-accepted`，已排除根目录空 `package-lock.json`、临时诊断拼图与本地密钥 `config/settings.toml`，`2d_portraits/ 3d_previews/` 零改动）。
+2. **下一阶段主线 A（`Stage 3` · 多时代人设与多套换装内容批量扩充）**：
    - 按 [`项目实施蓝图.md`](项目实施蓝图.md) 与 [`2.5D立绘动态化实验总结与避坑手册.md`](2.5D立绘动态化实验总结与避坑手册.md) 第 4~8 节标准化 SOP，零改核心代码逐批扩充新内容（每套均含「等比全身 + 同款 Q 版 + 时代专属小动作/道具/语音」）：
      - **批次 3.1（推荐首做）**：《苏菲的炼金工房 2》梦境成长期人设 + **`A23` 青蓝大袖外套**（手头已有最全官方正背三视图 `2d_portraits/Sophie_2_Concept_Art.jpg`）；
      - **批次 3.2**：《莉迪与苏瑞》成熟大老师期 **`A19` 白红旅行外套** 完整双形态皮肤与专属配音；
      - **批次 3.3**：初代新手期第二套换装 **`A17_2` 神奇配方红黑礼服** 及更多炼金道具（捧热茶、羽毛笔、噗尼点心）互动差分。
+3. **下一阶段主线 B（`Stage 4` · 陪伴深度进化与桌面生命力十项升级储备，已落盘）**：
+   - 完整方向与既有底座复用路径已归档于 [`Stage4_陪伴深度进化与桌面生命力升级企划案.md`](Stage4_陪伴深度进化与桌面生命力升级企划案.md)（涵盖：`00` 声明式动作轨道底座 `.motion.json`；`01` 熟练度双轨防超游+`bge-m3`通用见闻卡；`02` 未完待续跨天挂念钩子；`03` 场景默契隐式作息光谱；`04` 工坊平行时间线与伙伴来信；`05` 移植 `E:\Makise Kurisu` 实时语音输入 STT；`06` `WASAPI` 系统音乐节拍律动；`07` 无声自主待机小剧场；`08` WebGL2 昼夜环境光护眼着色；`09` 节气/生日/天气小彩蛋；`10` 噗尼伴宠桌面小生态），后续挑任意单项热做前先与驾驶员对齐具体细节再实施。
+
+---
+
+## 3. 下一轮新对话一键续接提示词（直接复制开场即可）
+
+```text
+工作区：e:\Sophie Neuenmuller
+请先依次读取以下工程权威文档接手上下文：
+1. e:\Sophie Neuenmuller\NEXT.md（唯一进度续接指针）
+2. e:\Sophie Neuenmuller\项目实施蓝图.md 与 e:\Sophie Neuenmuller\Stage4_陪伴深度进化与桌面生命力升级企划案.md
+3. e:\Sophie Neuenmuller\2.5D立绘动态化实验总结与避坑手册.md（第 5~8 节立绘拆件、大脑并发与新增皮肤避坑护栏）
+
+接手后请先简短汇报当前工作区状态，然后我们讨论本轮要先提交归档 Stage 3.0 双皮肤增量，还是开始推进 Stage 3.1（苏菲2 A23）或 Stage 4 子项。
+```

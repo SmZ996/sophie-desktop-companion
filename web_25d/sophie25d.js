@@ -469,24 +469,53 @@
       };
     }
 
-    async loadManifest(url) {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error("无法加载图层清单: " + resp.status);
-      this.manifest = await resp.json();
-      this.worldW = this.manifest.canvasWidth || 1728;
-      this.worldH = this.manifest.canvasHeight || 2304;
+    _disposeLayerList(list) {
+      const gl = this.gl;
+      if (!gl || !Array.isArray(list)) return;
+      for (const item of list) {
+        if (!item) continue;
+        if (item.tex) gl.deleteTexture(item.tex);
+        if (item.vao) gl.deleteVertexArray(item.vao);
+        if (item.lineVao) gl.deleteVertexArray(item.lineVao);
+        if (item.posBuf) gl.deleteBuffer(item.posBuf);
+        if (item.uvBuf) gl.deleteBuffer(item.uvBuf);
+        if (item.ebo) gl.deleteBuffer(item.ebo);
+        if (item.lineEbo) gl.deleteBuffer(item.lineEbo);
+      }
+    }
 
-      const loadPromises = this.manifest.layers.map((meta) => this._loadLayer(meta));
+    async loadManifest(url) {
+      const rawUrl = String(url || "assets/skins/sophie_a17_full/manifest.json?v=24");
+      const cleanBase = rawUrl.split("?")[0];
+      const cacheQuery = rawUrl.includes("?") ? rawUrl.substring(rawUrl.indexOf("?")) : "?v=24";
+      if (this.currentManifestBase === cleanBase && this.drawOrder && this.drawOrder.length > 0) {
+        return;
+      }
+
+      const resp = await fetch(rawUrl);
+      if (!resp.ok) throw new Error("无法加载图层清单: " + resp.status);
+      const nextManifest = await resp.json();
+
+      // Load all new GPU textures/meshes & depth map in background BEFORE swapping drawOrder -> 0-frame flicker!
+      const loadPromises = nextManifest.layers.map((meta) => this._loadLayer(meta, cacheQuery));
       const loaded = await Promise.all(loadPromises);
       loaded.sort((a, b) => a.meta.zIndex - b.meta.zIndex);
+
+      const depthUrl = (nextManifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + cacheQuery;
+      await this._loadDepthMap(depthUrl);
+
+      const prevOrder = this.drawOrder ? this.drawOrder.slice() : [];
+      this.manifest = nextManifest;
+      this.currentManifestBase = cleanBase;
+      this.worldW = this.manifest.canvasWidth || 1728;
+      this.worldH = this.manifest.canvasHeight || 2304;
       this.drawOrder = loaded;
       this.layers.clear();
       for (const item of loaded) {
         this.layers.set(item.meta.id, item);
       }
-
-      const depthUrl = (this.manifest.depthMap || "assets/skins/sophie_a17_full/depth_map.png") + "?v=17";
-      await this._loadDepthMap(depthUrl);
+      this._disposeLayerList(prevOrder);
+      this._deformAllMeshes(0);
       this.resize();
     }
 
@@ -537,7 +566,7 @@
       );
     }
 
-    _loadLayer(meta) {
+    _loadLayer(meta, cacheQuery = "?v=24") {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
@@ -614,7 +643,7 @@
           });
         };
         img.onerror = () => reject(new Error("图层加载失败: " + meta.file));
-        img.src = meta.file + "?v=17";
+        img.src = meta.file + (cacheQuery || "?v=24");
       });
     }
 
@@ -694,6 +723,9 @@
         vao,
         lineVao,
         posBuf,
+        uvBuf,
+        ebo,
+        lineEbo,
         basePositions,
         dynPositions,
         indexCount: idxArr.length,
@@ -1837,11 +1869,25 @@
       // Boots (y=2248, planted 0 slip) -> Smooth S-Curve through Calves/Knees/Thighs ->
       // Coupled Pelvis/Waist (y=925) -> Ribcage/Shoulders -> Flexible Neck -> 4K Head
       // =======================================================================
-      const feetY = 2248.0;
-      const waistRestX = 864.0;
-      const waistRestY = 925.0;
-      const neckRestX = 863.0;
-      const neckRestY = 556.0;
+      const anc = (this.manifest && this.manifest.anchors) || {};
+      const mInfo = (this.manifest && this.manifest.mouth) || {};
+      const feetY = anc.feetY || 2248.0;
+      const waistRestX = anc.waistX || 864.0;
+      const waistRestY = anc.waistY || 925.0;
+      const neckRestX = anc.neckJointX || 863.0;
+      const neckRestY = anc.neckJointY || 556.0;
+      const faceCenterX = anc.faceCenterX || 863.0;
+      const faceCenterY = anc.faceCenterY || 420.0;
+      const chinAnchorX = anc.chinX || 863.0;
+      const chinAnchorY = anc.chinY || 508.0;
+      const bangsCrownY = anc.bangsCrownY || 230.0;
+      const irisL = anc.irisLeft || [805.0, 412.5];
+      const irisR = anc.irisRight || [922.0, 412.5];
+      const browL = anc.browLeft || [792.0, 351.0];
+      const browR = anc.browRight || [935.0, 351.0];
+      const mouthCenterX = mInfo.cx || 863.0;
+      const mouthCenterY = mInfo.cy || 476.0;
+      const mouthUpperLipY = mInfo.upperLipY || 466.0;
 
       const airJumpLiftY = Math.min(0, bounceY * 0.55);
       const kneeCushionY = Math.max(0, bounceY * 0.85) + (1 - breath) * 1.4 + Math.abs(hipX) * 0.08;
@@ -1912,9 +1958,9 @@
         ];
       };
 
-      const [liveFaceX, liveFaceY] = evalHeadSkeleton(863.0, 420.0);
-      this._lastHeadShiftX = liveFaceX - 863.0;
-      this._lastHeadShiftY = liveFaceY - 420.0;
+      const [liveFaceX, liveFaceY] = evalHeadSkeleton(faceCenterX, faceCenterY);
+      this._lastHeadShiftX = liveFaceX - faceCenterX;
+      this._lastHeadShiftY = liveFaceY - faceCenterY;
 
       // 4. KYS Law 1 Eye-Muscle Contraction
       const closeL = this._effectiveLidClose(true);
@@ -1926,14 +1972,14 @@
         let mdx = 0;
         let mdy = 0;
         if (closeL > 0.01) {
-          const browWL = smoothstep(1.0, 0.08, Math.hypot((wx - 796.0) / 56.0, (wy - 352.0) / 48.0));
-          const cheekWL = smoothstep(1.0, 0.10, Math.hypot((wx - 796.0) / 54.0, (wy - 446.0) / 40.0));
+          const browWL = smoothstep(1.0, 0.08, Math.hypot((wx - browL[0]) / 56.0, (wy - browL[1]) / 48.0));
+          const cheekWL = smoothstep(1.0, 0.10, Math.hypot((wx - irisL[0]) / 54.0, (wy - (irisL[1] + 34.0)) / 40.0));
           mdy += (browWL * 2.8 - cheekWL * 2.5) * closeL * squeezeBoost;
           mdx += browWL * 0.8 * closeL;
         }
         if (closeR > 0.01) {
-          const browWR = smoothstep(1.0, 0.08, Math.hypot((wx - 928.0) / 56.0, (wy - 352.0) / 48.0));
-          const cheekWR = smoothstep(1.0, 0.10, Math.hypot((wx - 928.0) / 54.0, (wy - 446.0) / 40.0));
+          const browWR = smoothstep(1.0, 0.08, Math.hypot((wx - browR[0]) / 56.0, (wy - browR[1]) / 48.0));
+          const cheekWR = smoothstep(1.0, 0.10, Math.hypot((wx - irisR[0]) / 54.0, (wy - (irisR[1] + 34.0)) / 40.0));
           mdy += (browWR * 2.8 - cheekWR * 2.5) * closeR * squeezeBoost;
           mdx -= browWR * 0.8 * closeR;
         }
@@ -2249,12 +2295,12 @@
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
-            const chinDist = Math.hypot((wx - 863.0) / 60.0, (wy - 498.0) / 34.0);
+            const chinDist = Math.hypot((wx - chinAnchorX) / 62.0, (wy - chinAnchorY) / 34.0);
             const jawW = smoothstep(1.0, 0.1, chinDist);
             let [tx, ty] = transformHeadPoint(wx, wy, 1.0, jawW, true);
 
-            if (wy > 385.0 && (wx < 758.0 || wx > 968.0)) {
-              const lockW = Math.pow(clamp((wy - 385.0) / 150.0, 0, 1), 1.65);
+            if (wy > 335.0 && (wx < 758.0 || wx > 968.0)) {
+              const lockW = Math.pow(clamp((wy - 335.0) / 175.0, 0, 1), 1.6);
               tx += sideSwX * 0.68 * lockW;
               ty += Math.abs(sideSwX) * 0.12 * lockW;
             }
@@ -2277,7 +2323,7 @@
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
-            const tipW = Math.pow(clamp((wy - 236.0) / 156.0, 0, 1), 1.65);
+            const tipW = Math.pow(clamp((wy - bangsCrownY) / 162.0, 0, 1), 1.65);
             const [tx, ty] = transformHeadPoint(wx, wy, isShadow ? 1.04 : 1.15, 0, true);
             dyn[i] = tx + bSwX * tipW + hx * 2.0 * tipW * mul;
             dyn[i + 1] = ty + bSwY * 0.52 * tipW;
@@ -2285,8 +2331,8 @@
         } else if (id === "brow_left" || id === "brow_right") {
           // 4-DOF Independent Eyebrow Deformation (Y, X-Furrow, Angle Tilt, Center Arch)!
           const isL = id === "brow_left";
-          const pivX = isL ? 796.0 : 930.0;
-          const pivY = 346.0;
+          const pivX = isL ? browL[0] : browR[0];
+          const pivY = isL ? browL[1] : browR[1];
           const dyOff = isL ? es.browYL : es.browYR;
           const dxOff = isL ? es.browX : -es.browX;
           // Positive browAng = inner brow down (angry/serious); Negative browAng = outer brow down (八字委屈/害羞)
@@ -2317,8 +2363,8 @@
           // Real-Time Pupil Scaling (0.72x ~ 1.22x) around each eye's exact true iris center (807.5 / 918.0)!
           const isLeftEye = id.endsWith("left");
           const isHighlight = id.startsWith("highlight") || id.startsWith("fx_star");
-          const eyeCX = isLeftEye ? 807.5 : 918.0;
-          const eyeCY = 410.8;
+          const eyeCX = isLeftEye ? irisL[0] : irisR[0];
+          const eyeCY = isLeftEye ? irisL[1] : irisR[1];
           const gazeMul = id.startsWith("highlight") ? 0.66 : id.startsWith("fx_star") ? 0.82 : 1.0;
           const srcGX = this.kysEyeMode ? (isHighlight ? this.catchlightSpring.x : this.pupilSpring.x) : this.curGazeX;
           const srcGY = this.kysEyeMode ? (isHighlight ? this.catchlightSpring.y : this.pupilSpring.y) : this.curGazeY;
@@ -2379,7 +2425,7 @@
           for (let i = 0; i < n; i += 2) {
             const wx = base[i];
             const wy = base[i + 1];
-            const cornerFactor = Math.pow((wx - 863.0) / 30.0, 2);
+            const cornerFactor = Math.pow((wx - mouthCenterX) / 30.0, 2);
             const [tx, ty] = transformHeadPoint(wx, wy - smileCurve * cornerFactor, 1.05, 0.35);
             dyn[i] = tx;
             dyn[i + 1] = ty;
@@ -2387,15 +2433,14 @@
         } else if (id === "mouth_cat" || id === "mouth_pout" || id === "mouth_o") {
           const breathPulse = id === "mouth_o" ? 1.0 + Math.sin(this.time * 3.2) * 0.04 : 1.0;
           for (let i = 0; i < n; i += 2) {
-            const wx = 863.0 + (base[i] - 863.0) * breathPulse;
-            const wy = 475.0 + (base[i + 1] - 475.0) * breathPulse;
+            const wx = mouthCenterX + (base[i] - mouthCenterX) * breathPulse;
+            const wy = mouthCenterY + (base[i + 1] - mouthCenterY) * breathPulse;
             const [tx, ty] = transformHeadPoint(wx, wy, 1.05, 0.38);
             dyn[i] = tx;
             dyn[i + 1] = ty;
           }
         } else if (id === "mouth_mid") {
-          const upperLipY = 470.0;
-          const mouthCenterX = 863.0;
+          const upperLipY = mouthUpperLipY;
           const scaleY = 0.58 + 0.60 * clamp(mouthOpen / 0.55, 0, 1.18);
           const scaleX = 0.91 + 0.13 * clamp(mouthOpen, 0, 1);
           for (let i = 0; i < n; i += 2) {
@@ -2406,8 +2451,7 @@
             dyn[i + 1] = ty;
           }
         } else if (id === "mouth_open") {
-          const upperLipY = 469.0;
-          const mouthCenterX = 863.0;
+          const upperLipY = mouthUpperLipY - 1.0;
           const scaleY = 0.55 + 0.54 * Math.pow(clamp(mouthOpen, 0, 1), 0.85);
           const scaleX = 0.90 + 0.13 * clamp(mouthOpen, 0, 1) + es.happyL * 0.04;
           for (let i = 0; i < n; i += 2) {
@@ -2468,9 +2512,12 @@
         this.blinkScale[0] * this.morphScale[0],
         this.blinkScale[1] * this.morphScale[1]
       );
+      const rAnc = (this.manifest && this.manifest.anchors) || {};
+      const cL = rAnc.cheekLeft || [788.0, 444.0];
+      const cR = rAnc.cheekRight || [938.0, 444.0];
       gl.uniform2f(this.uniforms.uBlinkPivot, 864.0, 1180.0);
-      gl.uniform2f(this.uniforms.uCheekLeft, 792.0, 444.0);
-      gl.uniform2f(this.uniforms.uCheekRight, 932.0, 444.0);
+      gl.uniform2f(this.uniforms.uCheekLeft, cL[0], cL[1]);
+      gl.uniform2f(this.uniforms.uCheekRight, cR[0], cR[1]);
       gl.uniform2f(this.uniforms.uHeadShift, this._lastHeadShiftX || 0, this._lastHeadShiftY || 0);
       gl.uniform1f(this.uniforms.uTeleportFlash, Math.max(this.teleportFlash, this.morphFlash));
 
@@ -2941,7 +2988,7 @@
     };
 
     try {
-      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=17");
+      await engine.loadManifest("assets/skins/sophie_a17_full/manifest.json?v=24");
       engine.start();
       syncBubblePosition();
       syncPupilLabel();

@@ -1,0 +1,9 @@
+{
+  "skin_id": "sophie_a17_noco",
+  "name": "A17 经典青蓝炼金外套（官方动画/Live2D 幼态精修版）",
+  "description": "初版深酒红发色与中段高光 + 右侧饱满厚发外挂双细发环 + 短下庭小尖下巴与上酒红下暖金瞳",
+  "era_tags": ["a17_novice", "a19_teacher"],
+  "full_25d_manifest": "assets/skins/sophie_a17_noco_full/manifest.json?v=24",
+  "chibi_manifest": "assets/skins/sophie_a17_chibi/manifest.json?v=24",
+  "preview_badge": "可替换 · 幼态精修"
+}

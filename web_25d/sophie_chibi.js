@@ -300,9 +300,13 @@
     }
 
     async loadManifest(url) {
+      const cleanBase = String(url || "").split("?")[0];
+      if (this.currentManifestBase === cleanBase && this.layers && this.layers.size > 0) {
+        return;
+      }
       const resp = await fetch(url);
       if (!resp.ok) throw new Error("无法加载 Q 版图层清单: " + resp.status);
-      this.manifest = await resp.json();
+      const nextManifest = await resp.json();
       const baseDir = url.substring(0, url.lastIndexOf("/") + 1);
       const cacheQuery = url.includes("?") ? url.substring(url.indexOf("?")) : "";
       const gl = this.gl;
@@ -311,9 +315,11 @@
       hitOff.width = this.hitW;
       hitOff.height = this.hitH;
       const hitCtx = hitOff.getContext("2d", { willReadFrequently: true });
+      const prevLayers = Array.from(this.layers.values());
+      const nextMap = new Map();
 
       await Promise.all(
-        this.manifest.layers.map(
+        nextManifest.layers.map(
           (meta) =>
             new Promise((resolve, reject) => {
               const img = new Image();
@@ -327,7 +333,7 @@
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-                this.layers.set(meta.id, { tex, meta, img });
+                nextMap.set(meta.id, { tex, meta, img });
                 resolve();
               };
               img.onerror = () => reject(new Error("Q版图层加载失败: " + meta.file));
@@ -335,6 +341,16 @@
             })
         )
       );
+
+      this.manifest = nextManifest;
+      this.currentManifestBase = cleanBase;
+      this.layers.clear();
+      for (const [k, v] of nextMap.entries()) {
+        this.layers.set(k, v);
+      }
+      for (const old of prevLayers) {
+        if (old && old.tex) gl.deleteTexture(old.tex);
+      }
 
       // Precompute static 128x128 alpha hit masks once at startup (zero runtime getImageData!)
       const poseMap = [
@@ -926,7 +942,7 @@
     const fullPostureBox = document.getElementById("fullPostureBox");
 
     const chibi = new SophieChibiEngine(chibiCanvas, fullEngine);
-    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=17");
+    await chibi.loadManifest("assets/skins/sophie_a17_chibi/manifest.json?v=24");
 
     const chibiPoseLabels = {
       idle: "Q版 · 待机果冻态",
