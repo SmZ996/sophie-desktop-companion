@@ -50,8 +50,32 @@
     const params = new URLSearchParams(window.location.search);
     const isSmokeTest = params.get("smoke") === "1";
     const defaultPort = Number(params.get("corePort") || 18790);
+    let coreAuthToken = String(params.get("token") || "").trim();
     let httpBase = `http://127.0.0.1:${defaultPort}`;
     let wsUrl = `ws://127.0.0.1:${defaultPort}/ws`;
+    const previewedBubbleChunks = new Set();
+
+    function withWsToken(rawUrl) {
+      const base = String(rawUrl || "");
+      if (!coreAuthToken || !base || base.includes("token=")) return base;
+      const sep = base.includes("?") ? "&" : "?";
+      return `${base}${sep}token=${encodeURIComponent(coreAuthToken)}`;
+    }
+
+    function buildAudioWsUrl() {
+      return withWsToken(`${httpBase.replace(/^http/i, "ws")}/ws/audio`);
+    }
+
+    function apiFetch(pathOrUrl, init = {}) {
+      const target = /^https?:\/\//i.test(String(pathOrUrl || ""))
+        ? String(pathOrUrl)
+        : `${httpBase}${pathOrUrl}`;
+      const nextHeaders = Object.assign({}, init.headers || {});
+      if (coreAuthToken && !nextHeaders["X-Sophie-Token"]) {
+        nextHeaders["X-Sophie-Token"] = coreAuthToken;
+      }
+      return fetch(target, Object.assign({}, init, { headers: nextHeaders }));
+    }
 
     // DOM Elements
     const speechBubble = document.getElementById("speechBubble");
@@ -114,6 +138,7 @@
     const btnGameConfirmYes = document.getElementById("btnGameConfirmYes");
     const btnGameConfirmNo = document.getElementById("btnGameConfirmNo");
     const chkGameConfirmRemember = document.getElementById("chkGameConfirmRemember");
+    const chkGameConfirmNoScreen = document.getElementById("chkGameConfirmNoScreen");
     const gameConfirmProgressFill = document.getElementById("gameConfirmProgressFill");
     const pillGameCompanion = document.getElementById("pillGameCompanion");
     let activeGamePrompt = null;
@@ -1082,11 +1107,13 @@
       const prompt = activeGamePrompt;
       if (!prompt) return;
       const remember = Boolean(chkGameConfirmRemember && chkGameConfirmRemember.checked);
+      const noScreen = Boolean(chkGameConfirmNoScreen && chkGameConfirmNoScreen.checked);
       dismissGameConfirmCard();
       sendWs("game.confirm_reply", {
         prompt_id: prompt.prompt_id,
         choice: choice === "yes" ? "yes" : "no",
         remember_for_app: remember,
+        watch_screen: !noScreen,
       });
     }
 
@@ -1099,6 +1126,7 @@
       if (btnGameConfirmYes) btnGameConfirmYes.textContent = payload.yes_label || "🎮 一起玩（开启陪玩）";
       if (btnGameConfirmNo) btnGameConfirmNo.textContent = payload.no_label || "🌙 先安静退下";
       if (chkGameConfirmRemember) chkGameConfirmRemember.checked = false;
+      if (chkGameConfirmNoScreen) chkGameConfirmNoScreen.checked = false;
       if (gameConfirmProgressFill) gameConfirmProgressFill.style.width = "100%";
       gameConfirmCard.hidden = false;
 
@@ -1319,7 +1347,7 @@
           .join("");
         mList.querySelectorAll("[data-del-entry]").forEach((btn) => {
           btn.addEventListener("click", async () => {
-            await fetch(`${httpBase}/api/handbook/entry/${btn.dataset.delEntry}`, { method: "DELETE" });
+            await apiFetch(`/api/handbook/entry/${btn.dataset.delEntry}`, { method: "DELETE" });
             await refreshHandbookUI();
           });
         });
@@ -1328,7 +1356,7 @@
 
     async function refreshHandbookUI() {
       try {
-        const resp = await fetch(`${httpBase}/api/handbook`);
+        const resp = await apiFetch(`/api/handbook`);
         if (resp.ok) {
           const data = await resp.json();
           if (data.ok) renderHandbookData(data);
@@ -2124,7 +2152,7 @@
     // =========================================================================
     async function apiPost(pathName, bodyObj) {
       try {
-        const resp = await fetch(`${httpBase}${pathName}`, {
+        const resp = await apiFetch(pathName, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bodyObj || {}),
@@ -2196,6 +2224,22 @@
         return;
       }
 
+      if (msg.type === "assistant.bubble_preview") {
+        if (p.text) {
+          if (p.utterance_id) {
+            if (previewedBubbleChunks.size > 48) previewedBubbleChunks.clear();
+            previewedBubbleChunks.add(`${p.utterance_id}:${p.text}`);
+          }
+          showSmartBubble(p.text, 0, {
+            ja: p.ja || "",
+            exp: p.exp || "normal",
+            utteranceId: p.utterance_id || null,
+            append: !p.is_first_chunk && p.source === "llm_stream",
+          });
+        }
+        return;
+      }
+
       if (msg.type === "assistant.perform") {
         const applyVisuals = () => {
           if (p.exp) {
@@ -2215,13 +2259,28 @@
             }
           }
           if (p.text) {
-            showSmartBubble(p.text, 0, {
-              ja: p.ja || "",
-              exp: p.exp || "normal",
-              offlineAudioUrl: p.offline_audio_url || null,
-              utteranceId: p.utterance_id || null,
-              append: !p.is_first_chunk && p.source === "llm_stream",
-            });
+            const chunkKey = p.utterance_id ? `${p.utterance_id}:${p.text}` : "";
+            const alreadyShown =
+              Boolean(p.bubble_previewed) &&
+              Boolean(chunkKey) &&
+              previewedBubbleChunks.has(chunkKey) &&
+              currentBubbleState.utteranceId === p.utterance_id;
+            if (alreadyShown) {
+              previewedBubbleChunks.delete(chunkKey);
+              if (p.ja) currentBubbleState.ja = p.ja;
+              if (p.exp) currentBubbleState.exp = p.exp;
+              if (p.offline_audio_url) currentBubbleState.offlineAudioUrl = p.offline_audio_url;
+              speechBubble.hidden = false;
+              armBubbleCountdown(computeBubbleStayMs(currentBubbleState.fullText));
+            } else {
+              showSmartBubble(p.text, 0, {
+                ja: p.ja || "",
+                exp: p.exp || "normal",
+                offlineAudioUrl: p.offline_audio_url || null,
+                utteranceId: p.utterance_id || null,
+                append: !p.is_first_chunk && p.source === "llm_stream",
+              });
+            }
           }
         };
 
@@ -2267,6 +2326,7 @@
       }
 
       if (msg.type === "proactive.request_screen") {
+        if (fullEngine.hibernated) return;
         (async () => {
           let atts = [];
           const allowScreen =
@@ -2348,12 +2408,15 @@
       if (isSmokeTest) return;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       try {
-        ws = new WebSocket(wsUrl);
+        ws = new WebSocket(withWsToken(wsUrl));
         ws.onopen = () => {
           wsConnected = true;
           if (wsReconnectTimer) {
             clearTimeout(wsReconnectTimer);
             wsReconnectTimer = null;
+          }
+          if (isDesktopHost) {
+            sendWs("desktop.visibility", { hidden: Boolean(fullEngine.hibernated) });
           }
         };
         ws.onmessage = (e) => {
@@ -2401,6 +2464,10 @@
         const nextVal = !(chk && chk.checked);
         if (chk) chk.checked = nextVal;
         await apiPost("/api/settings", { app: { auto_launch: nextVal } });
+      } else if (msg.cmd === "core_daemon_status") {
+        if (msg.message) {
+          showSmartBubble(msg.message, 6500);
+        }
       } else if (msg.cmd === "ptt_hotkey_state") {
         if (sttController) {
           if (!msg.pressed) {
@@ -2412,12 +2479,30 @@
       }
     });
 
-    if (isDesktopHost && window.sophieDesktop && window.sophieDesktop.onForegroundTelemetry) {
-      window.sophieDesktop.onForegroundTelemetry((sample) => {
-        if (wsConnected && sample) {
-          sendWs("desktop.telemetry", sample);
-        }
-      });
+    let lastReportedHibernated = Boolean(fullEngine.hibernated);
+    if (isDesktopHost && window.sophieDesktop) {
+      if (window.sophieDesktop.onStateUpdated) {
+        window.sophieDesktop.onStateUpdated((st) => {
+          if (!st) return;
+          const nextHib = Boolean(st.hibernated);
+          if (nextHib !== lastReportedHibernated) {
+            lastReportedHibernated = nextHib;
+            if (nextHib) {
+              stopAllVoiceAndGeneration(true);
+            }
+            if (wsConnected) {
+              sendWs("desktop.visibility", { hidden: nextHib });
+            }
+          }
+        });
+      }
+      if (window.sophieDesktop.onForegroundTelemetry) {
+        window.sophieDesktop.onForegroundTelemetry((sample) => {
+          if (wsConnected && sample && !fullEngine.hibernated && !lastReportedHibernated) {
+            sendWs("desktop.telemetry", sample);
+          }
+        });
+      }
     }
 
     window.addEventListener("resize", () => {
@@ -2450,10 +2535,7 @@
     if (window.SophieStage4Panels && typeof window.SophieStage4Panels.SophieStage4Panels === "function") {
       stage4Panels = new window.SophieStage4Panels.SophieStage4Panels({
         apiBase: "",
-        fetchFn: (url, init) => {
-          const resolved = /^https?:\/\//i.test(String(url || "")) ? url : `${httpBase}${url}`;
-          return fetch(resolved, init);
-        },
+        fetchFn: (url, init) => apiFetch(url, init),
         onDirtyChange: (flag) => {
           if (flag) setSettingsDirty(true);
         },
@@ -2490,7 +2572,7 @@
 
     if (window.SophieSTTAudio && typeof window.SophieSTTAudio.SophieSTTController === "function") {
       sttController = new window.SophieSTTAudio.SophieSTTController({
-        wsUrl: wsUrl.replace(/\/ws$/, "/ws/audio"),
+        wsUrl: buildAudioWsUrl(),
         onFinalTranscript: () => {
           fullEngine.wakeFramePacing(3.0);
         },
@@ -2598,12 +2680,15 @@
           if (ep && ep.httpBase) {
             httpBase = ep.httpBase;
             wsUrl = ep.wsUrl;
+            if (ep.authToken) {
+              coreAuthToken = String(ep.authToken).trim();
+            }
             if (sttController && sttController.ws) {
-              sttController.ws.url = wsUrl.replace(/\/ws$/, "/ws/audio");
+              sttController.ws.url = buildAudioWsUrl();
             }
           }
         }
-        const resp = await fetch(`${httpBase}/api/bootstrap`);
+        const resp = await apiFetch(`/api/bootstrap`);
         if (resp.ok) {
           bootstrapData = await resp.json();
           if (bootstrapData.ok) {

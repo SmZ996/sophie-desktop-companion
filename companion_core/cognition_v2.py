@@ -136,6 +136,81 @@ _MODERN_CJK_JARGON: tuple[str, ...] = (
 _ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
+_THREAD_RESOLVE_STOPWORDS: tuple[str, ...] = (
+    "搭档",
+    "苏菲",
+    "今天",
+    "明天",
+    "昨天",
+    "今晚",
+    "昨晚",
+    "后天",
+    "前天",
+    "每天",
+    "周一",
+    "周二",
+    "周三",
+    "周四",
+    "周五",
+    "周六",
+    "周日",
+    "星期",
+    "周末",
+    "上午",
+    "下午",
+    "晚上",
+    "凌晨",
+    "刚刚",
+    "刚才",
+    "现在",
+    "已经",
+    "终于",
+    "继续",
+    "准备",
+    "打算",
+    "说明",
+    "一下",
+    "一个",
+    "一些",
+    "那个",
+    "这个",
+    "什么",
+    "怎么",
+)
+_THREAD_RESOLVE_STOPCHARS_RE = re.compile(
+    r"[的了着过吗呢吧啊呀哦嘛和与跟把被让给向往从在到是也要想会能去来有没不很真好太都就还又再才只我你他她它\s，。！？、；：,.!?;:()（）「」『』【】\"']+"
+)
+
+
+def _extract_thread_substantive_terms(text: str) -> tuple[set[str], set[str], set[str]]:
+    """Extract substantive ASCII tokens (>=3 chars), CJK 2-char bigrams, and CJK 3-char trigrams without single-char noise."""
+    raw = (text or "").strip()
+    if not raw:
+        return set(), set(), set()
+    ascii_terms = {
+        tok.lower()
+        for tok in _ASCII_TOKEN_RE.findall(raw)
+        if len(tok) >= 3 and not tok.isdigit()
+    }
+    cleaned = raw
+    for sw in _THREAD_RESOLVE_STOPWORDS:
+        cleaned = cleaned.replace(sw, " ")
+    bigrams: set[str] = set()
+    trigrams: set[str] = set()
+    for seg in _THREAD_RESOLVE_STOPCHARS_RE.split(cleaned):
+        cjk_runs = re.findall(r"[\u4e00-\u9fff]+", seg)
+        for run in cjk_runs:
+            n = len(run)
+            if n >= 2:
+                for i in range(n - 1):
+                    bg = run[i : i + 2]
+                    if bg not in _THREAD_RESOLVE_STOPWORDS:
+                        bigrams.add(bg)
+            if n >= 3:
+                for i in range(n - 2):
+                    trigrams.add(run[i : i + 3])
+    return ascii_terms, bigrams, trigrams
+
 
 def _normalize_key(raw: str) -> str:
     return CompanionDatabase.normalize_process_key(raw)
@@ -1219,7 +1294,7 @@ class CognitionV2Manager:
             conn.commit()
             return int(cur.rowcount or 0)
 
-    async def poll_and_consume_open_thread(
+    async def peek_eligible_open_thread(
         self,
         *,
         era_id: str,
@@ -1231,10 +1306,7 @@ class CognitionV2Manager:
         min_cosine: float = 0.68,
         now_ts: float | None = None,
     ) -> dict[str, Any] | None:
-        """
-        Check for an eligible cross-day open thread and atomically consume it
-        (mark `resolved` + increment `open_thread_daily_quota`) in one transaction.
-        """
+        """Select an eligible cross-day open thread WITHOUT marking it resolved yet."""
         now = float(now_ts if now_ts is not None else time.time())
         clean_era = (era_id or "a17_novice").strip() or "a17_novice"
         pkey = _normalize_key(current_process_key)
@@ -1347,14 +1419,36 @@ class CognitionV2Manager:
             if selected_id is None:
                 return None
 
-            # Atomic single-use consumption + daily quota increment.
+            cand_row = eligible_by_id.get(selected_id)
+            return self._format_open_thread(cand_row) if cand_row else None
+
+    def commit_open_thread_consumed(
+        self,
+        thread_id: int,
+        *,
+        max_daily_asks: int = 2,
+        now_ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically mark a peeked open thread `resolved` and increment daily quota once actually spoken."""
+        now = float(now_ts if now_ts is not None else time.time())
+        today_str = _local_date_str(now)
+        with self.db._lock:
+            conn = self.db.ensure_open()
+            qrow = conn.execute(
+                "SELECT asked_count FROM open_thread_daily_quota WHERE daily_date = ?",
+                (today_str,),
+            ).fetchone()
+            asked_today = int(qrow["asked_count"]) if qrow else 0
+            if asked_today >= max(0, int(max_daily_asks)):
+                return None
+
             cur = conn.execute(
                 """
                 UPDATE open_threads
                 SET status = 'resolved', resolved_ts = ?
                 WHERE id = ? AND status = 'open'
                 """,
-                (now, selected_id),
+                (now, int(thread_id)),
             )
             if (cur.rowcount or 0) != 1:
                 conn.rollback()
@@ -1372,9 +1466,43 @@ class CognitionV2Manager:
 
             consumed_row = conn.execute(
                 "SELECT * FROM open_threads WHERE id = ?",
-                (selected_id,),
+                (int(thread_id),),
             ).fetchone()
             return self._format_open_thread(consumed_row) if consumed_row else None
+
+    async def poll_and_consume_open_thread(
+        self,
+        *,
+        era_id: str,
+        current_process_key: str = "",
+        current_phenomenon: str = "",
+        is_first_wake_of_day: bool = False,
+        max_daily_asks: int = 2,
+        min_age_seconds: float = 1800.0,
+        min_cosine: float = 0.68,
+        now_ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Check for an eligible cross-day open thread and atomically consume it
+        (mark `resolved` + increment `open_thread_daily_quota`).
+        """
+        cand = await self.peek_eligible_open_thread(
+            era_id=era_id,
+            current_process_key=current_process_key,
+            current_phenomenon=current_phenomenon,
+            is_first_wake_of_day=is_first_wake_of_day,
+            max_daily_asks=max_daily_asks,
+            min_age_seconds=min_age_seconds,
+            min_cosine=min_cosine,
+            now_ts=now_ts,
+        )
+        if not cand:
+            return None
+        return self.commit_open_thread_consumed(
+            int(cand["id"]),
+            max_daily_asks=max_daily_asks,
+            now_ts=now_ts,
+        )
 
     async def resolve_matching_threads_on_user_chat(
         self,
@@ -1423,25 +1551,18 @@ class CognitionV2Manager:
                         continue
 
             if not matched_ids:
-                fts_q = build_fts_match_query(clean_text)
-                if fts_q:
-                    try:
-                        frows = conn.execute(
-                            """
-                            SELECT rowid AS thread_id, bm25(open_threads_fts) AS score
-                            FROM open_threads_fts
-                            WHERE open_threads_fts MATCH ?
-                            ORDER BY score ASC
-                            LIMIT 10
-                            """,
-                            (fts_q,),
-                        ).fetchall()
-                        for fr in frows:
-                            tid = int(fr["thread_id"])
-                            if tid in open_ids:
-                                matched_ids.add(tid)
-                    except sqlite3.OperationalError:
-                        pass
+                u_ascii, u_bigrams, u_trigrams = _extract_thread_substantive_terms(clean_text)
+                if u_ascii or u_bigrams or u_trigrams:
+                    for r in open_rows:
+                        tid = int(r["id"])
+                        t_blob = f"{r['summary'] or ''} {r['context_pattern'] or ''}"
+                        t_ascii, t_bigrams, t_trigrams = _extract_thread_substantive_terms(t_blob)
+                        shared_ascii = u_ascii & t_ascii
+                        shared_bigrams = u_bigrams & t_bigrams
+                        shared_trigrams = u_trigrams & t_trigrams
+                        min_bg_needed = 1 if (0 < len(t_bigrams) <= 3) else 2
+                        if shared_ascii or shared_trigrams or len(shared_bigrams) >= min_bg_needed:
+                            matched_ids.add(tid)
 
             if not matched_ids:
                 return []

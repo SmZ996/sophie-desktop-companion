@@ -5,10 +5,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const PREFERRED_PYTHON = "E:\\Python3.14\\python.exe";
+const REPO_ROOT = path.resolve(__dirname, "..");
 
 function resolvePythonExecutable() {
-  if (fs.existsSync(PREFERRED_PYTHON)) {
-    return PREFERRED_PYTHON;
+  const candidates = [
+    process.env.SOPHIE_PYTHON_EXE,
+    path.resolve(REPO_ROOT, ".venv", "Scripts", "python.exe"),
+    path.resolve(REPO_ROOT, "venv", "Scripts", "python.exe"),
+    PREFERRED_PYTHON,
+  ];
+  for (const cand of candidates) {
+    if (cand && fs.existsSync(cand)) {
+      return cand;
+    }
   }
   return "python";
 }
@@ -25,9 +34,15 @@ class Win32Bridge {
     this.pendingHwnd = 0;
     this.pendingIgnore = null;
     this.pendingPttHotkey = null;
+    this.restartTimestamps = [];
+    this.restartTimer = null;
 
     if (process.platform !== "win32") return;
+    this._spawnHelper();
+  }
 
+  _spawnHelper() {
+    if (this.disposed || this.child) return;
     const pyExe = resolvePythonExecutable();
     const helperScript = path.resolve(__dirname, "win32_helper.py");
     try {
@@ -37,6 +52,7 @@ class Win32Bridge {
         env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
       });
       this.child = child;
+      this.stdoutBuf = "";
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
         this.stdoutBuf += chunk;
@@ -48,20 +64,37 @@ class Win32Bridge {
           idx = this.stdoutBuf.indexOf("\n");
         }
       });
-      child.on("error", () => {
+      const onChildGone = () => {
+        if (this.child !== child) return;
         this.ready = false;
         this.child = null;
         this._flushPendingWindowReqs([]);
-      });
-      child.on("exit", () => {
-        this.ready = false;
-        this.child = null;
-        this._flushPendingWindowReqs([]);
-      });
+        this._scheduleAutoRestart();
+      };
+      child.on("error", onChildGone);
+      child.on("exit", onChildGone);
     } catch (_err) {
       this.ready = false;
       this.child = null;
+      this._scheduleAutoRestart();
     }
+  }
+
+  _scheduleAutoRestart() {
+    if (this.disposed || this.restartTimer) return;
+    const now = Date.now();
+    this.restartTimestamps = this.restartTimestamps.filter((t) => now - t < 60000);
+    if (this.restartTimestamps.length >= 3) {
+      if (this.callbacks.onFatalExit) {
+        this.callbacks.onFatalExit("Win32 桌面监听桥连续异常退出，已暂停自动拉起。");
+      }
+      return;
+    }
+    this.restartTimestamps.push(now);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      this._spawnHelper();
+    }, 900);
   }
 
   isReady() {
@@ -180,6 +213,8 @@ class Win32Bridge {
           hwnd: Number(msg.hwnd) || 0,
           pid: Number(msg.pid) || 0,
           is_fullscreen: Boolean(msg.is_fullscreen),
+          is_self: Boolean(msg.is_self),
+          is_transient_empty: Boolean(msg.is_transient_empty),
           left: typeof msg.left === "number" ? msg.left : null,
           top: typeof msg.top === "number" ? msg.top : null,
           right: typeof msg.right === "number" ? msg.right : null,
@@ -246,6 +281,10 @@ class Win32Bridge {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     this.ready = false;
     this._flushPendingWindowReqs([]);
     const proc = this.child;

@@ -274,7 +274,7 @@ class WorkshopTimelineEngine:
             )
             conn.commit()
 
-    async def select_and_consume_event(
+    async def select_eligible_event(
         self,
         *,
         era_id: str,
@@ -284,7 +284,7 @@ class WorkshopTimelineEngine:
         now_ts: float | None = None,
         prefer_kind: str | None = None,
     ) -> dict[str, Any] | None:
-        """Filter eligible events, score resonance, consume winner into history, and return snapshot."""
+        """Filter eligible events and score resonance WITHOUT writing history consumption yet."""
         self.ensure_schema()
         events = self.load_era_events(era_id)
         if not events:
@@ -351,29 +351,8 @@ class WorkshopTimelineEngine:
                 best_vec_score = vec_score
 
         assert best_ev is not None
-        conn = self.db.ensure_open()
-        with self.db._lock:
-            cur = conn.execute(
-                """
-                INSERT INTO workshop_event_history
-                    (era_id, event_id, kind, sender, title, letter_excerpt, is_read, triggered_ts)
-                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-                """,
-                (
-                    best_ev.era_id,
-                    best_ev.event_id,
-                    best_ev.kind,
-                    best_ev.sender,
-                    best_ev.title,
-                    best_ev.letter_excerpt,
-                    ts,
-                ),
-            )
-            conn.commit()
-            history_id = int(cur.lastrowid or 0)
-
         return {
-            "history_id": history_id,
+            "history_id": 0,
             "era_id": best_ev.era_id,
             "event_id": best_ev.event_id,
             "kind": best_ev.kind,
@@ -387,6 +366,58 @@ class WorkshopTimelineEngine:
             "vec_score": round(best_vec_score, 6),
             "triggered_ts": ts,
         }
+
+    def commit_event_consumed(self, snapshot: dict[str, Any], *, now_ts: float | None = None) -> dict[str, Any]:
+        """Persist a selected workshop event into `workshop_event_history` once actually spoken."""
+        self.ensure_schema()
+        ts = float(now_ts if now_ts is not None else snapshot.get("triggered_ts") or time.time())
+        conn = self.db.ensure_open()
+        with self.db._lock:
+            cur = conn.execute(
+                """
+                INSERT INTO workshop_event_history
+                    (era_id, event_id, kind, sender, title, letter_excerpt, is_read, triggered_ts)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    str(snapshot.get("era_id") or "a17_novice"),
+                    str(snapshot.get("event_id") or ""),
+                    str(snapshot.get("kind") or "daily_vignette"),
+                    str(snapshot.get("sender") or ""),
+                    str(snapshot.get("title") or ""),
+                    str(snapshot.get("letter_excerpt") or ""),
+                    ts,
+                ),
+            )
+            conn.commit()
+            history_id = int(cur.lastrowid or 0)
+        committed = dict(snapshot)
+        committed["history_id"] = history_id
+        committed["triggered_ts"] = ts
+        return committed
+
+    async def select_and_consume_event(
+        self,
+        *,
+        era_id: str,
+        affection_score: float = 10.0,
+        user_state_text: str = "",
+        local_dt: datetime | None = None,
+        now_ts: float | None = None,
+        prefer_kind: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Filter eligible events, score resonance, consume winner into history, and return snapshot."""
+        cand = await self.select_eligible_event(
+            era_id=era_id,
+            affection_score=affection_score,
+            user_state_text=user_state_text,
+            local_dt=local_dt,
+            now_ts=now_ts,
+            prefer_kind=prefer_kind,
+        )
+        if cand is None:
+            return None
+        return self.commit_event_consumed(cand, now_ts=cand["triggered_ts"])
 
     def list_partner_letters(
         self,

@@ -401,14 +401,39 @@ def sample_foreground_telemetry(exclude_hwnd: int) -> dict:
     fg = u32.GetForegroundWindow()
     idle_sec = get_idle_seconds()
     if not fg:
-        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": 0, "pid": 0, "is_fullscreen": False}
+        return {
+            "process_name": "",
+            "window_title": "",
+            "idle_seconds": idle_sec,
+            "hwnd": 0,
+            "pid": 0,
+            "is_fullscreen": False,
+            "is_self": False,
+            "is_transient_empty": True,
+        }
     fg_int = hwnd_to_int(fg)
     if fg_int == exclude_hwnd:
-        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": fg_int, "pid": 0, "is_fullscreen": False}
+        return {
+            "process_name": "",
+            "window_title": "",
+            "idle_seconds": idle_sec,
+            "hwnd": fg_int,
+            "pid": 0,
+            "is_fullscreen": False,
+            "is_self": True,
+        }
     pid = wintypes.DWORD(0)
     u32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
     if pid.value in (OWN_PID, PARENT_PID):
-        return {"process_name": "", "window_title": "", "idle_seconds": idle_sec, "hwnd": fg_int, "pid": int(pid.value), "is_fullscreen": False}
+        return {
+            "process_name": "",
+            "window_title": "",
+            "idle_seconds": idle_sec,
+            "hwnd": fg_int,
+            "pid": int(pid.value),
+            "is_fullscreen": False,
+            "is_self": True,
+        }
     proc_name = get_process_basename(pid.value)
     title = get_window_title(fg)
     is_fs = is_window_fullscreen(fg, proc_name)

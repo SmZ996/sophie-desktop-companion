@@ -17,6 +17,7 @@
 
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } = require("electron");
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
@@ -42,10 +43,104 @@ const MAX_SCALE = 1.55;
 const PREFERRED_PYTHON = "E:\\Python3.14\\python.exe";
 const CORE_HOST = "127.0.0.1";
 const CORE_PORT = Number(process.env.SOPHIE_CORE_PORT || 18790);
+const CORE_AUTH_TOKEN = process.env.SOPHIE_SESSION_TOKEN || crypto.randomBytes(24).toString("hex");
+const CORE_LOG_DIR = path.resolve(REPO_ROOT, "data", "logs");
+const CORE_LOG_FILE = path.resolve(CORE_LOG_DIR, "companion_core.log");
+const CORE_LOG_MAX_BYTES = 2 * 1024 * 1024;
+const EFFECTIVE_FG_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_PRIVACY_KEYWORDS = [
+  "1password",
+  "bitwarden",
+  "keepass",
+  "lastpass",
+  "bank",
+  "alipay",
+  "wechat pay",
+  "credential",
+  "password",
+  "密码",
+  "网银",
+  "无痕",
+  "隐私窗口",
+  "incognito",
+  "inprivate",
+];
+
 let coreProcess = null;
+let coreStopping = false;
+let coreRestartTimer = null;
+let coreCrashTimestamps = [];
+let preDrawerWinX = null;
 let keyboardFocusGranted = false;
 let activeShortcutStatus = {};
 let latestFgSample = { process_name: "", window_title: "" };
+let lastEffectiveFgSample = null;
+let cachedPrivacyKeywords = { mtimeMs: -1, list: DEFAULT_PRIVACY_KEYWORDS };
+
+function resolvePythonExecutable() {
+  const candidates = [
+    process.env.SOPHIE_PYTHON_EXE,
+    path.resolve(REPO_ROOT, ".venv", "Scripts", "python.exe"),
+    path.resolve(REPO_ROOT, "venv", "Scripts", "python.exe"),
+    PREFERRED_PYTHON,
+  ];
+  for (const cand of candidates) {
+    if (cand && fs.existsSync(cand)) {
+      return cand;
+    }
+  }
+  return "python";
+}
+
+function appendCoreDaemonLog(chunk) {
+  if (!chunk) return;
+  try {
+    fs.mkdirSync(CORE_LOG_DIR, { recursive: true });
+    if (fs.existsSync(CORE_LOG_FILE)) {
+      const st = fs.statSync(CORE_LOG_FILE);
+      if (st.size >= CORE_LOG_MAX_BYTES) {
+        const rotated = `${CORE_LOG_FILE}.1`;
+        try {
+          if (fs.existsSync(rotated)) fs.unlinkSync(rotated);
+        } catch (_e) {}
+        try {
+          fs.renameSync(CORE_LOG_FILE, rotated);
+        } catch (_e) {}
+      }
+    }
+    fs.appendFileSync(CORE_LOG_FILE, chunk);
+  } catch (_err) {
+    // Always swallow disk write errors so stdout/stderr pipes continue draining without blocking Python!
+  }
+}
+
+function getUnifiedPrivacyKeywords() {
+  const userToml = path.resolve(REPO_ROOT, "config", "settings.toml");
+  const targetToml = fs.existsSync(userToml)
+    ? userToml
+    : path.resolve(REPO_ROOT, "config", "settings.example.toml");
+  try {
+    const st = fs.statSync(targetToml);
+    if (st.mtimeMs === cachedPrivacyKeywords.mtimeMs) {
+      return cachedPrivacyKeywords.list;
+    }
+    const raw = fs.readFileSync(targetToml, "utf8");
+    const m = raw.match(/privacy_window_blacklist\s*=\s*\[([\s\S]*?)\]/);
+    const merged = new Set(DEFAULT_PRIVACY_KEYWORDS);
+    if (m && m[1]) {
+      const strRe = /"([^"]+)"|'([^']+)'/g;
+      let hit;
+      while ((hit = strRe.exec(m[1])) !== null) {
+        const kw = String(hit[1] || hit[2] || "").trim().toLowerCase();
+        if (kw) merged.add(kw);
+      }
+    }
+    cachedPrivacyKeywords = { mtimeMs: st.mtimeMs, list: Array.from(merged) };
+    return cachedPrivacyKeywords.list;
+  } catch (_err) {
+    return DEFAULT_PRIVACY_KEYWORDS;
+  }
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -272,8 +367,13 @@ function physRectToDip(phys) {
 }
 
 function clampFreeWindowBounds(x, y, winW, winH, refPoint = null) {
-  const disp = refPoint
-    ? screen.getDisplayNearestPoint(refPoint)
+  const effectiveRef =
+    refPoint ||
+    (Number.isFinite(x) && Number.isFinite(y)
+      ? { x: Math.round(x + winW * 0.5), y: Math.round(y + winH * 0.5) }
+      : null);
+  const disp = effectiveRef
+    ? screen.getDisplayNearestPoint(effectiveRef)
     : screen.getPrimaryDisplay();
   const area = disp.workArea;
   const minX = area.x - Math.round(winW * 0.30);
@@ -359,18 +459,31 @@ function setKeyboardInteractiveFocus(wantFocus) {
 }
 
 function spawnCompanionCoreDaemon() {
-  if (coreProcess) return;
-  const pyExe = fs.existsSync(PREFERRED_PYTHON) ? PREFERRED_PYTHON : "python";
+  if (coreProcess || cleaningUp) return;
+  coreStopping = false;
+  const pyExe = resolvePythonExecutable();
   try {
     const env = {
       ...process.env,
       PYTHONIOENCODING: "utf-8",
       PYTHONUTF8: "1",
+      SOPHIE_SESSION_TOKEN: CORE_AUTH_TOKEN,
       PYTHONPATH: REPO_ROOT + (process.env.PYTHONPATH ? ";" + process.env.PYTHONPATH : ""),
     };
     const child = spawn(
       pyExe,
-      ["-X", "utf8", "-m", "companion_core.server", "--host", CORE_HOST, "--port", String(CORE_PORT)],
+      [
+        "-X",
+        "utf8",
+        "-m",
+        "companion_core.server",
+        "--host",
+        CORE_HOST,
+        "--port",
+        String(CORE_PORT),
+        "--auth-token",
+        CORE_AUTH_TOKEN,
+      ],
       {
         cwd: REPO_ROOT,
         windowsHide: true,
@@ -379,18 +492,56 @@ function spawnCompanionCoreDaemon() {
       }
     );
     coreProcess = child;
-    child.on("exit", () => {
-      if (coreProcess === child) coreProcess = null;
-    });
-    child.on("error", () => {
-      if (coreProcess === child) coreProcess = null;
+    // CRITICAL: Continuously drain stdout & stderr into rotating log file so OS pipe buffer NEVER fills & deadlocks asyncio!
+    if (child.stdout) {
+      child.stdout.on("data", (chunk) => appendCoreDaemonLog(chunk));
+    }
+    if (child.stderr) {
+      child.stderr.on("data", (chunk) => appendCoreDaemonLog(chunk));
+    }
+    const handleCoreExit = (code, sig) => {
+      if (coreProcess !== child) return;
+      coreProcess = null;
+      appendCoreDaemonLog(`[host] companion_core exited (code=${code}, signal=${sig})\n`);
+      if (!cleaningUp && !coreStopping && !IS_SMOKE_TEST) {
+        scheduleCoreAutoRestart();
+      }
+    };
+    child.on("exit", handleCoreExit);
+    child.on("error", (err) => {
+      appendCoreDaemonLog(`[host] companion_core spawn error: ${err && err.message ? err.message : err}\n`);
+      handleCoreExit(-1, "spawn_error");
     });
   } catch (_err) {
     coreProcess = null;
   }
 }
 
+function scheduleCoreAutoRestart() {
+  if (cleaningUp || coreStopping || coreRestartTimer) return;
+  const now = Date.now();
+  coreCrashTimestamps = coreCrashTimestamps.filter((t) => now - t < 90000);
+  if (coreCrashTimestamps.length >= 3) {
+    sendHostCommand({
+      cmd: "core_daemon_status",
+      ok: false,
+      message: "共鸣大脑后台连续异常退出，已停止自动重启，请查看 data/logs/companion_core.log。",
+    });
+    return;
+  }
+  coreCrashTimestamps.push(now);
+  coreRestartTimer = setTimeout(() => {
+    coreRestartTimer = null;
+    spawnCompanionCoreDaemon();
+  }, 1200);
+}
+
 function stopCompanionCoreDaemon() {
+  coreStopping = true;
+  if (coreRestartTimer) {
+    clearTimeout(coreRestartTimer);
+    coreRestartTimer = null;
+  }
   const proc = coreProcess;
   coreProcess = null;
   if (!proc) return;
@@ -1011,6 +1162,7 @@ function startGlobalCursorPolling() {
 
       if (activeDrag.kind === "full" && activeDrag.maxMovePx >= 7) {
         activeDrag.startedMove = true;
+        preDrawerWinX = null;
         const now = Date.now();
         const dt = Math.max(0.008, (now - activeDrag.lastTickAt) / 1000);
         const vx = (cursor.x - activeDrag.lastCursorX) / dt;
@@ -1029,6 +1181,7 @@ function startGlobalCursorPolling() {
       } else if (activeDrag.kind === "chibi" && activeDrag.maxMovePx >= 7) {
         const firstStart = !activeDrag.startedMove;
         activeDrag.startedMove = true;
+        preDrawerWinX = null;
         if (firstStart) {
           win32Bridge?.trackPerchWindow(0);
           state.dockMode = "free";
@@ -1185,9 +1338,18 @@ function toggleDrawer(forceVal = undefined) {
 
   if (state.form === "chibi" && state.dockMode === "side_peek" && state.sideEdge === "right") {
     // Keep Sophie flush with right bezel; drawer isn't clipped if shifted inward temporarily
+    preDrawerWinX = null;
     nextX = nextOpen ? area.x + area.width - winW : area.x + area.width - stageW;
-  } else if (nextOpen && nextX + winW > area.x + area.width) {
-    nextX = Math.max(area.x, area.x + area.width - winW - 8);
+  } else if (nextOpen) {
+    if (nextX + winW > area.x + area.width) {
+      preDrawerWinX = cur.x;
+      nextX = Math.max(area.x, area.x + area.width - winW - 8);
+    } else {
+      preDrawerWinX = null;
+    }
+  } else if (preDrawerWinX !== null) {
+    nextX = clamp(preDrawerWinX, area.x - Math.round(stageW * 0.30), area.x + area.width - Math.round(stageW * 0.70));
+    preDrawerWinX = null;
   }
 
   applyWindowBounds(nextX, cur.y, winW, winH, false);
@@ -1338,19 +1500,21 @@ function createMainWindow() {
     mainWindow = null;
   });
 
-  const query = { desktop: "1", v: "15", corePort: String(CORE_PORT) };
+  const query = { desktop: "1", v: "26", corePort: String(CORE_PORT), token: CORE_AUTH_TOKEN };
   if (IS_SMOKE_TEST) query.smoke = "1";
   void mainWindow.loadFile(WEB_INDEX_HTML, { query });
 }
 
 function setupIpc() {
+  const authedWsUrl = `ws://${CORE_HOST}:${CORE_PORT}/ws?token=${encodeURIComponent(CORE_AUTH_TOKEN)}`;
   ipcMain.handle("sophie:get-state", () => ({
     ...state,
     stageSize: getStageSize(),
     chibiAnchors: getChibiAnchors(),
     isSmokeTest: IS_SMOKE_TEST,
     coreEndpoint: `http://${CORE_HOST}:${CORE_PORT}`,
-    coreWsUrl: `ws://${CORE_HOST}:${CORE_PORT}/ws`,
+    coreWsUrl: authedWsUrl,
+    authToken: CORE_AUTH_TOKEN,
     shortcutStatus: activeShortcutStatus,
   }));
 
@@ -1359,7 +1523,8 @@ function setupIpc() {
     return {
       ready,
       httpBase: `http://${CORE_HOST}:${CORE_PORT}`,
-      wsUrl: `ws://${CORE_HOST}:${CORE_PORT}/ws`,
+      wsUrl: authedWsUrl,
+      authToken: CORE_AUTH_TOKEN,
     };
   });
 
@@ -1376,23 +1541,32 @@ function setupIpc() {
   ipcMain.handle("sophie:capture-screen", async () => {
     if (IS_SMOKE_TEST) return { ok: false, error: "smoke_test" };
     try {
-      const hay = `${latestFgSample.process_name || ""} ${latestFgSample.window_title || ""}`.toLowerCase();
-      const privacyKeywords = [
-        "bitwarden",
-        "1password",
-        "keepass",
-        "password",
-        "密码",
-        "网银",
-        "无痕",
-        "incognito",
-        "inprivate",
+      const privacyKeywords = getUnifiedPrivacyKeywords();
+      const retainedValid =
+        lastEffectiveFgSample && Date.now() - (lastEffectiveFgSample.seenAt || 0) <= EFFECTIVE_FG_TTL_MS
+          ? lastEffectiveFgSample
+          : null;
+      let effectiveSample = latestFgSample && latestFgSample.process_name ? latestFgSample : retainedValid;
+      let topWinFallback = null;
+      if (!effectiveSample) {
+        const wins = await refreshDesktopWindowsCache();
+        if (wins && wins.length > 0) {
+          topWinFallback = wins[0];
+        }
+      }
+      const hayParts = [
+        latestFgSample.process_name || "",
+        latestFgSample.window_title || "",
+        effectiveSample ? effectiveSample.process_name || "" : "",
+        effectiveSample ? effectiveSample.window_title || "" : "",
+        topWinFallback ? topWinFallback.title || "" : "",
       ];
+      const hay = hayParts.join(" ").toLowerCase();
       if (privacyKeywords.some((kw) => hay.includes(kw))) {
         return {
           ok: false,
           blocked: "privacy",
-          error: "当前窗口涉及密码或无痕隐私保护，苏菲已主动闭眼回避，未截取画面～",
+          error: "当前窗口涉及密码、支付或无痕隐私保护，苏菲已主动闭眼回避，未截取画面～",
         };
       }
       const sources = await desktopCapturer.getSources({
@@ -1408,13 +1582,23 @@ function setupIpc() {
           ? screen.getDisplayMatching(mainWindow.getBounds())
           : screen.getPrimaryDisplay();
       let fgDip = null;
+      const rectSrc = effectiveSample || null;
       if (
-        typeof latestFgSample.left === "number" &&
-        typeof latestFgSample.right === "number" &&
-        latestFgSample.right - latestFgSample.left >= 240 &&
-        latestFgSample.bottom - latestFgSample.top >= 180
+        rectSrc &&
+        typeof rectSrc.left === "number" &&
+        typeof rectSrc.right === "number" &&
+        rectSrc.right - rectSrc.left >= 240 &&
+        rectSrc.bottom - rectSrc.top >= 180
       ) {
-        fgDip = physRectToDip(latestFgSample);
+        fgDip = physRectToDip(rectSrc);
+        targetDisp = screen.getDisplayMatching({
+          x: fgDip.left,
+          y: fgDip.top,
+          width: fgDip.width,
+          height: fgDip.height,
+        });
+      } else if (topWinFallback && topWinFallback.width >= 240 && topWinFallback.height >= 180) {
+        fgDip = topWinFallback;
         targetDisp = screen.getDisplayMatching({
           x: fgDip.left,
           y: fgDip.top,
@@ -1431,8 +1615,9 @@ function setupIpc() {
 
       let img = targetSource.thumbnail;
       const imgSize = img.getSize();
+      const isFs = Boolean(rectSrc && rectSrc.is_fullscreen);
       // Crop directly to the active foreground window so background split-screen apps & taskbar don't distract Vision LLM!
-      if (fgDip && targetDisp && !latestFgSample.is_fullscreen && imgSize.width >= 320 && imgSize.height >= 240) {
+      if (fgDip && targetDisp && !isFs && imgSize.width >= 320 && imgSize.height >= 240) {
         const db = targetDisp.bounds;
         const scaleX = imgSize.width / Math.max(1, db.width);
         const scaleY = imgSize.height / Math.max(1, db.height);
@@ -1647,10 +1832,23 @@ app.whenReady().then(async () => {
     onForegroundTelemetry: (sample) => {
       if (sample && typeof sample === "object") {
         latestFgSample = sample;
+        const pName = String(sample.process_name || "").trim().toLowerCase();
+        if (pName === "explorer.exe" || pName === "explorer") {
+          lastEffectiveFgSample = null;
+        } else if (pName && !sample.is_self && !sample.is_transient_empty) {
+          lastEffectiveFgSample = { ...sample, seenAt: Date.now() };
+        }
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("sophie:fg-telemetry", sample);
       }
+    },
+    onFatalExit: (msg) => {
+      sendHostCommand({
+        cmd: "core_daemon_status",
+        ok: false,
+        message: msg,
+      });
     },
     onPttState: (info) => {
       if (!info) return;

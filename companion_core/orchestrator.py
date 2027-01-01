@@ -67,6 +67,31 @@ _SENSITIVE_TOUCH_ZONES = frozenset({"chest", "thighs", "legs", "skirt", "feet", 
 _SHELL_IGNORE_PROCS = frozenset(
     {"explorer", "dwm", "searchhost", "shellexperiencehost", "lockapp", "electron", "python", ""}
 )
+_NON_GAME_FULLSCREEN_PROCS = frozenset(
+    {
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "arc",
+        "opera",
+        "vivaldi",
+        "potplayer",
+        "potplayermini64",
+        "potplayermini",
+        "vlc",
+        "mpv",
+        "mpc-hc64",
+        "mpc-hc",
+        "mpc-be64",
+        "wmplayer",
+        "bilibili",
+        "qqmusic",
+        "cloudmusic",
+        "spotify",
+    }
+)
+_SELF_FOCUS_FG_RETENTION_SEC = 300.0
 
 _TOUCH_ZONE_CAT_MAP: dict[str, str] = {
     "headtop": "touch_headtop",
@@ -232,6 +257,8 @@ class CompanionOrchestrator:
 
         self._short_history: deque[dict[str, str]] = deque(maxlen=10)
         self._unarchived_turns: list[dict[str, Any]] = []
+        self._archive_lock: asyncio.Lock = asyncio.Lock()
+        self._idle_archive_task: asyncio.Task[Any] | None = None
         self._active_gen_task: asyncio.Task[Any] | None = None
         self._active_gen_kind: str = ""
         self._active_req_id: str | None = None
@@ -242,6 +269,7 @@ class CompanionOrchestrator:
         self._started_at: float = time.time()
         self._last_touch_voice_ts: float = 0.0
         self.current_foreground_app: dict[str, Any] = {}
+        self._last_effective_fg_ts: float = 0.0
         self._last_fg_key: str = ""
         self._last_fg_sample_ts: float = 0.0
         self._fg_dwell_sec: float = 0.0
@@ -251,6 +279,7 @@ class CompanionOrchestrator:
         self._focus_reminded: bool = False
         self._was_away: bool = False
         self._late_night_reminded_date: str = ""
+        self.host_hidden: bool = False
 
         self._recent_proactive_topics: deque[str] = deque(maxlen=3)
         self._recent_proactive_lines: deque[str] = deque(maxlen=4)
@@ -264,9 +293,11 @@ class CompanionOrchestrator:
 
         # Game companion state machine: "idle" | "prompting" | "companion_game" | "hibernated"
         self.companion_mode: str = "idle"
+        self.game_watch_screen_enabled: bool = True
         self.tracked_pid: int = 0
         self.tracked_process_key: str = ""
         self.tracked_app_name: str = ""
+        self._declined_fullscreen_key: tuple[str, int] | None = None
         self._pending_game_prompt: dict[str, Any] | None = None
         self._fs_candidate_key: tuple[str, int] | None = None
         self._fs_candidate_since: float = 0.0
@@ -288,6 +319,9 @@ class CompanionOrchestrator:
         task.add_done_callback(self._bg_tasks.discard)
 
     async def shutdown_background_tasks(self) -> None:
+        if self._idle_archive_task and not self._idle_archive_task.done():
+            self._idle_archive_task.cancel()
+        self._idle_archive_task = None
         pending = [t for t in list(self._bg_tasks) if not t.done()]
         for t in pending:
             t.cancel()
@@ -296,6 +330,19 @@ class CompanionOrchestrator:
         self._bg_tasks.clear()
         await self.stt.stop()
         await self.embedder.close()
+
+    async def set_host_hidden(self, hidden: bool) -> None:
+        """Pause background proactive remarks, screen captures, and hands-free STT while hidden to system tray."""
+        next_hidden = bool(hidden)
+        if self.host_hidden == next_hidden:
+            return
+        self.host_hidden = next_hidden
+        if next_hidden:
+            self.cancel_proactive_if_running()
+            await self.stt.on_companion_mode_changed("hibernated")
+        else:
+            self.last_proactive_ts = max(self.last_proactive_ts, time.time() - 10.0)
+            await self.stt.on_companion_mode_changed(self.companion_mode)
 
     def get_embedding_status(self) -> dict[str, Any]:
         ns = self.embedder.active_namespace
@@ -394,10 +441,35 @@ class CompanionOrchestrator:
         audio_b64: str | None = None
         audio_mime: str | None = None
         mode = "bubble_only"
+        safe_exp = exp if exp in SOPHIE_EXPRESSIONS else "normal"
+        safe_posture = posture if posture in SOPHIE_POSTURES else None
+        safe_motion = motion if motion in SOPHIE_MOTIONS else None
+        bubble_previewed = False
 
         if offline_audio_url:
             mode = "offline_file"
         elif self.tts.active_mode() != "bubble_only":
+            # Push bubble text immediately (`0ms` wait) so online TTS synthesis latency never delays subtitles!
+            if (text or "").strip():
+                bubble_previewed = True
+                await self.ws_broadcast(
+                    {
+                        "type": "assistant.bubble_preview",
+                        "ts": round(time.time(), 3),
+                        "payload": {
+                            "utterance_id": utt_id,
+                            "req_id": req_id,
+                            "source": source,
+                            "text": text,
+                            "ja": ja,
+                            "exp": safe_exp,
+                            "posture": safe_posture,
+                            "motion": safe_motion,
+                            "is_first_chunk": is_first_chunk,
+                            "is_final_chunk": is_final_chunk,
+                        },
+                    }
+                )
             voice_lang = str((self.config.raw().get("tts") or {}).get("voice_language") or "ja").lower()
             voice_line = ""
             if voice_lang == "ja":
@@ -411,6 +483,8 @@ class CompanionOrchestrator:
                 voice_line = clean_spoken_text(text)
 
             if voice_line:
+                if not ja:
+                    ja = voice_line
                 tres = await self.tts.synthesize_chunk(voice_line, expression=exp)
                 if tres.is_voice:
                     mode = "voice"
@@ -428,15 +502,16 @@ class CompanionOrchestrator:
                     "mode": mode,
                     "text": text,
                     "ja": ja,
-                    "exp": exp if exp in SOPHIE_EXPRESSIONS else "normal",
-                    "posture": posture if posture in SOPHIE_POSTURES else None,
-                    "motion": motion if motion in SOPHIE_MOTIONS else None,
+                    "exp": safe_exp,
+                    "posture": safe_posture,
+                    "motion": safe_motion,
                     "audio_b64": audio_b64,
                     "audio_mime": audio_mime,
                     "offline_audio_url": offline_audio_url,
                     "is_first_chunk": is_first_chunk,
                     "is_final_chunk": is_final_chunk,
                     "is_interrupt": is_interrupt,
+                    "bubble_previewed": bubble_previewed,
                 },
             }
         )
@@ -794,14 +869,24 @@ class CompanionOrchestrator:
             plain_reply = "".join(c.text for c in emitted_chunks).strip()
             if plain_reply:
                 self._short_history.append({"user": full_user_text, "assistant": plain_reply})
+                fg_snap = dict(self.current_foreground_app)
+                turn_id = self.db.enqueue_pending_turn(
+                    era_id=era_id,
+                    user_text=full_user_text,
+                    assistant_text=plain_reply,
+                    fg_app=fg_snap,
+                )
                 self._unarchived_turns.append(
                     {
+                        "id": turn_id,
+                        "era_id": era_id,
                         "user": full_user_text,
                         "assistant": plain_reply,
-                        "fg_app": dict(self.current_foreground_app),
+                        "fg_app": fg_snap,
                         "ts": time.time(),
                     }
                 )
+                self._schedule_idle_archive_timer()
 
             await self.ws_broadcast(
                 {
@@ -990,16 +1075,71 @@ class CompanionOrchestrator:
             except Exception as exc:
                 logger.debug("Slot E teaching check skipped: %s", exc)
 
-        # 2. Batch archive long-term companionship facts every N turns
+        # 2. Batch archive long-term companionship facts every N turns (backed by durable `pending_chat_turns`)
         batch_n = max(4, int((self.config.raw().get("memory") or {}).get("archive_batch_turns", 8)))
-        if len(self._unarchived_turns) >= batch_n:
-            batch = self._unarchived_turns[:batch_n]
-            del self._unarchived_turns[:batch_n]
-            await self.archive_turns_batch(batch, era_id=era_id)
+        if self.db.count_pending_turns(era_id=era_id) >= batch_n or len(self._unarchived_turns) >= batch_n:
+            await self.flush_pending_unarchived_turns(era_id=era_id, min_turns=batch_n)
+
+    def _schedule_idle_archive_timer(self) -> None:
+        if self._idle_archive_task and not self._idle_archive_task.done():
+            self._idle_archive_task.cancel()
+        arch_cfg = (((self.config.raw().get("models") or {}).get("slots") or {}).get("memory_archivist")) or {}
+        idle_wait = max(10.0, float(arch_cfg.get("idle_trigger_seconds", 120.0)))
+
+        async def _delayed_flush() -> None:
+            try:
+                await asyncio.sleep(idle_wait)
+                await self.flush_pending_unarchived_turns(min_turns=1)
+            except asyncio.CancelledError:
+                return
+
+        self._idle_archive_task = asyncio.create_task(_delayed_flush())
+
+    async def flush_pending_unarchived_turns(
+        self,
+        *,
+        era_id: str | None = None,
+        min_turns: int = 1,
+    ) -> int:
+        """Flush durable `pending_chat_turns` (or RAM fallback) into Slot E without losing short sessions."""
+        if not self.config.has_llm_key():
+            return 0
+        batch_n = max(4, int((self.config.raw().get("memory") or {}).get("archive_batch_turns", 8)))
+        async with self._archive_lock:
+            total_added = 0
+            target_eras = [era_id] if era_id else list({
+                *(r["era_id"] for r in self.db.list_pending_turns(limit=32)),
+                *([self.active_era_id()] if self._unarchived_turns else []),
+            })
+            for e_id in target_eras:
+                pending_rows = self.db.list_pending_turns(era_id=e_id, limit=batch_n)
+                if pending_rows:
+                    if len(pending_rows) < max(1, int(min_turns)):
+                        continue
+                    ok, added = await self._archive_turns_batch_checked(pending_rows, era_id=e_id)
+                    if ok:
+                        done_ids = [int(r["id"]) for r in pending_rows if r.get("id")]
+                        self.db.delete_pending_turns(done_ids)
+                        done_set = set(done_ids)
+                        self._unarchived_turns = [
+                            t for t in self._unarchived_turns if int(t.get("id") or 0) not in done_set
+                        ]
+                        total_added += added
+                elif len(self._unarchived_turns) >= max(1, int(min_turns)):
+                    ram_batch = self._unarchived_turns[:batch_n]
+                    ok, added = await self._archive_turns_batch_checked(ram_batch, era_id=e_id)
+                    if ok:
+                        del self._unarchived_turns[: len(ram_batch)]
+                        total_added += added
+            return total_added
 
     async def archive_turns_batch(self, batch: list[dict[str, Any]], *, era_id: str) -> int:
+        _, added = await self._archive_turns_batch_checked(batch, era_id=era_id)
+        return added
+
+    async def _archive_turns_batch_checked(self, batch: list[dict[str, Any]], *, era_id: str) -> tuple[bool, int]:
         if not batch or not self.config.has_llm_key():
-            return 0
+            return False, 0
         lines = [f"搭档：{t['user']}\n苏菲：{t['assistant']}" for t in batch]
         sys_e = (
             "你是陪伴记忆整理员（温度0.2，只输出纯 JSON）。请从以下近期对话中提炼：\n"
@@ -1016,7 +1156,7 @@ class CompanionOrchestrator:
             )
             m = _JSON_BLOCK_RE.search(res.text or "")
             if not m:
-                return 0
+                return False, 0
             raw_obj = json.loads(m.group(0))
             facts = raw_obj.get("facts") or []
             added = 0
@@ -1073,10 +1213,10 @@ class CompanionOrchestrator:
                     source_process_key=cc.get("source_process_key") or fg_pkey,
                     source_display_name=cc.get("source_display_name") or fg_disp,
                 )
-            return added
+            return True, added
         except Exception as exc:
             logger.debug("Slot E batch archive skipped: %s", exc)
-            return 0
+            return False, 0
 
     # =========================================================================
     # Game Companion State Machine (`companion_game`)
@@ -1087,6 +1227,7 @@ class CompanionOrchestrator:
             "app_name": self.tracked_app_name,
             "process_key": self.tracked_process_key,
             "pid": self.tracked_pid,
+            "watch_screen": self.game_watch_screen_enabled,
         }
 
     def _is_focus_game_process(self, proc_name: str, pkey: str) -> bool:
@@ -1108,8 +1249,11 @@ class CompanionOrchestrator:
         process_key: str,
         pid: int = 0,
         manual: bool = False,
+        watch_screen: bool = True,
     ) -> dict[str, Any]:
         self.companion_mode = "companion_game"
+        self.game_watch_screen_enabled = bool(watch_screen)
+        self._declined_fullscreen_key = None
         self.embedder.set_game_mode(True)
         await self.stt.on_companion_mode_changed("companion_game")
         self.tracked_app_name = (app_name or process_key or "当前游戏").strip()[:48]
@@ -1141,6 +1285,8 @@ class CompanionOrchestrator:
         prev_mode = self.companion_mode
         prev_name = self.tracked_app_name or "刚才的冒险"
         self.companion_mode = "idle"
+        self.game_watch_screen_enabled = True
+        self._declined_fullscreen_key = None
         self.embedder.set_game_mode(False)
         await self.stt.on_companion_mode_changed("idle")
         self.tracked_pid = 0
@@ -1172,6 +1318,7 @@ class CompanionOrchestrator:
         prompt_id: str,
         choice: str,
         remember_for_app: bool = False,
+        watch_screen: bool = True,
     ) -> dict[str, Any]:
         pending = self._pending_game_prompt
         if not pending or (prompt_id and pending.get("prompt_id") != prompt_id):
@@ -1187,9 +1334,16 @@ class CompanionOrchestrator:
             self.app_prefs.set(pkey, norm_choice)
 
         if norm_choice == "yes":
-            return await self.enter_companion_game(app_name=app_name, process_key=pkey, pid=pid, manual=False)
+            return await self.enter_companion_game(
+                app_name=app_name,
+                process_key=pkey,
+                pid=pid,
+                manual=False,
+                watch_screen=watch_screen,
+            )
 
         self._dismissed_game_keys.add((pkey, pid))
+        self._declined_fullscreen_key = (pkey, pid) if pkey else None
         self.companion_mode = "hibernated" if pid > 0 else "idle"
         await self.stt.on_companion_mode_changed(self.companion_mode)
         self.tracked_pid = pid if pid > 0 else 0
@@ -1223,16 +1377,61 @@ class CompanionOrchestrator:
         dt = min(6.0, max(0.5, now - self._last_fg_sample_ts)) if self._last_fg_sample_ts > 0 else 2.0
         self._last_fg_sample_ts = now
 
+        if self.host_hidden:
+            return {"skipped": "host_hidden", "companion_mode": self.companion_mode}
+
         proc_name = str(sample.get("process_name") or "").strip()
         win_title = str(sample.get("window_title") or "").strip()
         idle_sec = float(sample.get("idle_seconds") or 0.0)
         pid = int(sample.get("pid") or 0)
         is_fullscreen = bool(sample.get("is_fullscreen", False))
+        pkey = CompanionDatabase.normalize_process_key(proc_name)
+        is_self_focus = (
+            bool(sample.get("is_self", False))
+            or bool(sample.get("is_transient_empty", False))
+            or (pkey == "" and proc_name == "")
+        )
 
-        # 0. Tracked game process exit recovery (even if foreground switched away)
+        # 0. Tracked game process exit & declined-fullscreen switch/exit auto-recovery
         if self.companion_mode in ("companion_game", "hibernated") and self.tracked_pid > 0:
             if not self._is_process_alive(self.tracked_pid):
                 await self.exit_companion_game(reason="process_exited")
+        if self.companion_mode == "hibernated" and not is_self_focus:
+            decl_key = self._declined_fullscreen_key
+            if decl_key is not None:
+                decl_pkey, _ = decl_key
+                if pkey != decl_pkey or not is_fullscreen:
+                    self.companion_mode = "idle"
+                    self.tracked_pid = 0
+                    self.tracked_process_key = ""
+                    self.tracked_app_name = ""
+                    await self.stt.on_companion_mode_changed("idle")
+                    await self.broadcast_ui_event(
+                        "game.state", {**self.get_game_companion_state(), "reason": "left_declined_fullscreen"}
+                    )
+            elif pkey != self.tracked_process_key or not is_fullscreen:
+                self.companion_mode = "idle"
+                self.tracked_pid = 0
+                self.tracked_process_key = ""
+                self.tracked_app_name = ""
+                await self.stt.on_companion_mode_changed("idle")
+                await self.broadcast_ui_event(
+                    "game.state", {**self.get_game_companion_state(), "reason": "left_declined_fullscreen"}
+                )
+        elif (
+            self.companion_mode == "idle"
+            and self._declined_fullscreen_key is not None
+            and not is_self_focus
+            and is_fullscreen
+            and (pkey, pid) == self._declined_fullscreen_key
+        ):
+            self.companion_mode = "hibernated"
+            self.tracked_pid = pid
+            self.tracked_process_key = pkey
+            await self.stt.on_companion_mode_changed("hibernated")
+            await self.broadcast_ui_event(
+                "game.state", {**self.get_game_companion_state(), "reason": "reentered_declined_fullscreen"}
+            )
 
         # 1. Privacy Blacklist Hard Gate: skip immediately without logging or storing!
         if self._is_blacklisted_window(proc_name, win_title):
@@ -1258,8 +1457,8 @@ class CompanionOrchestrator:
             elif idle_sec < 90.0:
                 self._continuous_focus_sec += dt
                 if self._continuous_focus_sec >= focus_thresh_sec and not self._focus_reminded:
-                    self._focus_reminded = True
-                    await self._try_proactive_care_or_banter("care_focus")
+                    if await self._try_proactive_care_or_banter("care_focus"):
+                        self._focus_reminded = True
             else:
                 if idle_sec > 300.0:
                     self._continuous_focus_sec = 0.0
@@ -1274,18 +1473,18 @@ class CompanionOrchestrator:
                 and self._late_night_reminded_date != today_str
                 and idle_sec < 60.0
             ):
-                self._late_night_reminded_date = today_str
-                await self._try_proactive_care_or_banter("care_late_night")
+                if await self._try_proactive_care_or_banter("care_late_night"):
+                    self._late_night_reminded_date = today_str
 
         # 4. Foreground Application Cognition, Fullscreen Game Detection & Proactive Banter
-        pkey = CompanionDatabase.normalize_process_key(proc_name)
+        is_explicit_focus_game = self._is_focus_game_process(proc_name, pkey)
 
-        # 4a. Fullscreen / Focus-App automatic game companion prompt (4.0s debounce)
+        # 4a. Fullscreen / Focus-App automatic game companion prompt (4.0s debounce; browsers & video players excluded by default)
         if (
             self.companion_mode == "idle"
             and bool(perc_cfg.get("fullscreen_check_enabled", True))
             and pkey not in _SHELL_IGNORE_PROCS
-            and (is_fullscreen or self._is_focus_game_process(proc_name, pkey))
+            and ((is_fullscreen and pkey not in _NON_GAME_FULLSCREEN_PROCS) or is_explicit_focus_game)
             and (pkey, pid) not in self._dismissed_game_keys
         ):
             cand_key = (pkey, pid)
@@ -1301,6 +1500,7 @@ class CompanionOrchestrator:
                     await self.enter_companion_game(app_name=app_label, process_key=pkey, pid=pid)
                 elif saved_pref == "no":
                     self._dismissed_game_keys.add(cand_key)
+                    self._declined_fullscreen_key = cand_key
                     self.companion_mode = "hibernated" if pid > 0 else "idle"
                     await self.stt.on_companion_mode_changed(self.companion_mode)
                     self.tracked_pid = pid if pid > 0 else 0
@@ -1326,7 +1526,10 @@ class CompanionOrchestrator:
                             "app_name": app_label,
                             "process_key": pkey,
                             "pid": pid,
-                            "text": f"检测到正在运行『{app_label}』，要让苏菲挪到角落开启游戏陪玩吗？",
+                            "text": (
+                                f"检测到正在运行『{app_label}』，要让苏菲挪到角落开启游戏陪玩吗？"
+                                "（默认约每 40 秒截取当前游戏窗口画面发给视觉模型吐槽，也可勾选仅陪伴不看屏）"
+                            ),
                             "yes_label": "🎮 一起玩（开启陪玩）",
                             "no_label": "🌙 先安静退下",
                             "timeout_sec": 15,
@@ -1337,7 +1540,16 @@ class CompanionOrchestrator:
             self._fs_candidate_key = None
             self._fs_candidate_since = 0.0
 
-        # 4b. Empty Desktop (`explorer.exe` / empty) -> reset stale foreground app & allow pure `idle_chat`
+        # 4b. Sophie's own focused chat/drawer window (`is_self_focus`) -> preserve last effective foreground app!
+        if is_self_focus and self.current_foreground_app.get("process_key") and (now - self._last_effective_fg_ts) <= _SELF_FOCUS_FG_RETENTION_SEC:
+            return {
+                "ok": True,
+                "foreground": self.current_foreground_app,
+                "companion_mode": self.companion_mode,
+                "retained_self_focus": True,
+            }
+
+        # 4b-2. Real Windows Desktop (`explorer.exe` or stale empty) -> reset foreground app & allow pure `idle_chat`
         if pkey in {"explorer", ""}:
             self.current_foreground_app = {}
             self._last_fg_key = ""
@@ -1372,9 +1584,11 @@ class CompanionOrchestrator:
                 win_title,
                 dt if not is_switch else 0.5,
                 is_new_switch=is_switch,
+                pid=pid,
             )
             cog["pid"] = pid
             self.current_foreground_app = cog
+            self._last_effective_fg_ts = now
             self.rhythm.ingest_telemetry(
                 process_name=proc_name,
                 window_title=win_title,
@@ -1400,9 +1614,9 @@ class CompanionOrchestrator:
 
             # Proactive remark scheduling
             if self.companion_mode == "companion_game":
-                # Companion game mode: shorter cooldown, exempt from 3-turn same-app limit, FORCE screen capture!
+                # Companion game mode: shorter cooldown, exempt from 3-turn same-app limit, optional screen capture!
                 if idle_sec < 120.0 and self.config.has_llm_key() and self.can_proactive_speak():
-                    if perc_cfg.get("vision_enabled", True):
+                    if perc_cfg.get("vision_enabled", True) and self.game_watch_screen_enabled:
                         self.last_proactive_ts = time.time()
                         await self.broadcast_ui_event(
                             "proactive.request_screen",
@@ -1457,6 +1671,8 @@ class CompanionOrchestrator:
         return {"ok": True, "foreground": self.current_foreground_app, "companion_mode": self.companion_mode}
 
     def can_proactive_speak(self, *, force_allow: bool = False) -> bool:
+        if self.host_hidden:
+            return False
         if force_allow:
             return True
         if self.companion_mode == "hibernated":
@@ -1674,26 +1890,24 @@ class CompanionOrchestrator:
         if is_first_wake_today:
             self._first_wake_checked_date = today_str
 
-        # Stage 4 (02): Poll Cross-Day Open Threads ("未完待续钩子", atomic ask-once-and-resolve)
+        # Stage 4 (02): Peek Cross-Day Open Threads ("未完待续钩子", committed ONLY after spoken!)
         open_thread = None
         if not is_game_mode:
-            open_thread = await self.cognition_v2.poll_and_consume_open_thread(
+            open_thread = await self.cognition_v2.peek_eligible_open_thread(
                 era_id=self.active_era_id(),
                 current_process_key=pkey,
                 current_phenomenon=str(fg.get("web_phenomenon") or win_title),
                 is_first_wake_of_day=is_first_wake_today,
             )
 
-        # Stage 4 (04): Parallel Workshop Timeline & Partner Letters resonance during idle / care moments
+        # Stage 4 (04): Peek Parallel Workshop Timeline & Partner Letters (committed ONLY after spoken!)
         workshop_ev = None
         if open_thread is None and effective_kind in ("idle_chat", "care_late_night"):
-            workshop_ev = await self.timeline.select_and_consume_event(
+            workshop_ev = await self.timeline.select_eligible_event(
                 era_id=self.active_era_id(),
                 affection_score=self.affection_score(),
                 user_state_text=f"{effective_kind} {raw_win_title}".strip(),
             )
-            if workshop_ev and workshop_ev.get("kind") == "partner_letter":
-                await self.broadcast_ui_event("handbook.letter_received", workshop_ev)
 
         if open_thread is not None:
             cue += "\n" + self.cognition_v2.build_open_thread_prompt_injection(open_thread)
@@ -1773,7 +1987,21 @@ class CompanionOrchestrator:
                 if rdec.recommended_posture in SOPHIE_POSTURES:
                     posture = rdec.recommended_posture
 
+            # Commit peeked open_thread / workshop_ev ONLY now that a non-silent utterance is genuinely spoken!
+            if open_thread is not None and open_thread.get("id"):
+                self.cognition_v2.commit_open_thread_consumed(int(open_thread["id"]))
+            elif workshop_ev is not None:
+                committed_ev = self.timeline.commit_event_consumed(workshop_ev)
+                if committed_ev.get("kind") == "partner_letter":
+                    await self.broadcast_ui_event("handbook.letter_received", committed_ev)
+
             self._recent_proactive_lines.append(plain_reply[:60])
+            self._short_history.append(
+                {
+                    "user": "（桌面陪伴情境：苏菲主动开口搭话）",
+                    "assistant": plain_reply,
+                }
+            )
             self._last_proactive_awaiting_reply_ts = time.time()
             self._last_proactive_pkey = pkey
             self.stt.on_brain_state_changed("speaking", active_utterance_id=utt_id)
@@ -1823,7 +2051,19 @@ class CompanionOrchestrator:
                     "Proactive LLM banter interrupted after partial text; emitting coalesced text without offline clip fallback: %s",
                     exc,
                 )
+                if open_thread is not None and open_thread.get("id"):
+                    self.cognition_v2.commit_open_thread_consumed(int(open_thread["id"]))
+                elif workshop_ev is not None:
+                    committed_ev = self.timeline.commit_event_consumed(workshop_ev)
+                    if committed_ev.get("kind") == "partner_letter":
+                        await self.broadcast_ui_event("handbook.letter_received", committed_ev)
                 self._recent_proactive_lines.append(plain_reply[:60])
+                self._short_history.append(
+                    {
+                        "user": "（桌面陪伴情境：苏菲主动开口搭话）",
+                        "assistant": plain_reply,
+                    }
+                )
                 await self.perform_direct(
                     text=plain_reply,
                     ja=ja_reply,
@@ -1840,6 +2080,13 @@ class CompanionOrchestrator:
             logger.warning("Proactive LLM banter degraded cleanly to offline clip: %s", exc)
             fallback_cat = trigger_kind if trigger_kind.startswith("care_") else "greeting"
             clip = await self.play_offline_clip(fallback_cat, source="proactive_care")
+            if clip and clip.get("zh"):
+                self._short_history.append(
+                    {
+                        "user": "（桌面陪伴情境：苏菲主动关怀搭话）",
+                        "assistant": str(clip["zh"]),
+                    }
+                )
             return clip is not None
         finally:
             if self._active_req_id == req_id:
@@ -2051,4 +2298,11 @@ class CompanionOrchestrator:
             return False
         self._mark_proactive_emitted()
         clip = await self.play_offline_clip(category, source="proactive_care")
+        if clip and clip.get("zh"):
+            self._short_history.append(
+                {
+                    "user": "（桌面陪伴情境：苏菲主动关怀搭话）",
+                    "assistant": str(clip["zh"]),
+                }
+            )
         return clip is not None

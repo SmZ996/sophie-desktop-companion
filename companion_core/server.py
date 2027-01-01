@@ -23,12 +23,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hmac
 import json
 import logging
 import os
+import secrets
 import sys
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
 
@@ -41,6 +44,29 @@ from companion_core.tts import TTSService, synthesize_demo_chime_wav
 logger = logging.getLogger("sophie.server")
 
 _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+_ALLOWED_ORIGIN_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_allowed_request_origin(origin: str, *, has_valid_token: bool = False) -> bool:
+    """Strict hostname-parsed Origin check blocking `Origin: null` and `http://localhost.evil.example`."""
+    clean = (origin or "").strip()
+    if not clean:
+        return True
+    low = clean.lower()
+    if low == "null":
+        # Electron `file://` renderer may emit `Origin: null`; only permit when paired with valid session token!
+        return bool(has_valid_token)
+    try:
+        parsed = urlparse(clean)
+    except Exception:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "file":
+        return bool(has_valid_token)
+    if scheme not in ("http", "https"):
+        return False
+    hostname = (parsed.hostname or "").strip().lower()
+    return hostname in _ALLOWED_ORIGIN_HOSTNAMES
 
 
 def set_windows_auto_launch(enabled: bool, bat_path: str) -> bool:
@@ -72,8 +98,12 @@ class CompanionServer:
         *,
         config: ConfigStore | None = None,
         db: CompanionDatabase | None = None,
+        auth_token: str | None = None,
     ) -> None:
         self.config = config or ConfigStore()
+        env_tok = os.environ.get("SOPHIE_SESSION_TOKEN", "").strip()
+        resolved_tok = auth_token if auth_token is not None else (env_tok or None)
+        self.auth_token: str | None = resolved_tok.strip() if resolved_tok and resolved_tok.strip() else None
         self.catalog = EraSkinCatalog()
         db_rel = (self.config.raw().get("memory") or {}).get("db_path") or "data/sophie_companion.db"
         self.db = db or CompanionDatabase(db_rel)
@@ -142,26 +172,47 @@ class CompanionServer:
             },
         }
 
+    def _request_has_valid_token(self, request: web.Request) -> bool:
+        if not self.auth_token:
+            return False
+        supplied = (
+            request.headers.get("X-Sophie-Token")
+            or request.query.get("token")
+            or ""
+        ).strip()
+        if not supplied:
+            return False
+        return hmac.compare_digest(supplied, self.auth_token)
+
     @web.middleware
     async def _security_cors_middleware(self, request: web.Request, handler):
-        host_hdr = (request.headers.get("Host") or "").split(":")[0].strip().lower()
+        host_raw = (request.headers.get("Host") or "").strip().lower()
+        if host_raw.startswith("["):
+            host_hdr = host_raw.split("]")[0] + "]" if "]" in host_raw else host_raw
+        else:
+            host_hdr = host_raw.split(":")[0].strip()
         if host_hdr and host_hdr not in _ALLOWED_HOSTS:
             return web.json_response({"ok": False, "error": "Forbidden host"}, status=403)
 
+        token_valid = self._request_has_valid_token(request)
         origin = (request.headers.get("Origin") or "").strip()
-        low_origin = origin.lower()
-        if origin and low_origin != "null":
-            allowed_origin = (
-                low_origin.startswith("file://")
-                or low_origin.startswith("http://127.0.0.1")
-                or low_origin.startswith("http://localhost")
-            )
-            if not allowed_origin:
-                return web.json_response({"ok": False, "error": "Forbidden cross-site origin"}, status=403)
+        if origin and not is_allowed_request_origin(origin, has_valid_token=token_valid):
+            return web.json_response({"ok": False, "error": "Forbidden cross-site origin"}, status=403)
 
         if request.method == "OPTIONS":
             resp = web.Response(status=204)
         else:
+            # Enforce session token on all API & WebSocket endpoints when active (`/health` remains secret-free readiness check)
+            if self.auth_token and request.path != "/health" and not token_valid:
+                return web.json_response({"ok": False, "error": "Unauthorized: missing or invalid session token"}, status=401)
+            # Block browser simple-request CSRF (`text/plain` / `<form>`) on all JSON POST endpoints
+            if request.method == "POST" and request.path.startswith("/api/"):
+                ctype = (request.headers.get("Content-Type") or "").strip().lower()
+                if not ctype.startswith("application/json"):
+                    return web.json_response(
+                        {"ok": False, "error": "Content-Type must be application/json"},
+                        status=415,
+                    )
             try:
                 resp = await handler(request)
             except web.HTTPException as http_exc:
@@ -170,9 +221,12 @@ class CompanionServer:
                 logger.exception("API error on %s: %s", request.path, exc)
                 resp = web.json_response({"ok": False, "error": str(exc)[:240]}, status=500)
 
-        resp.headers["Access-Control-Allow-Origin"] = origin if origin else "*"
+        if origin and is_allowed_request_origin(origin, has_valid_token=token_valid):
+            resp.headers["Access-Control-Allow-Origin"] = origin
+        elif not origin:
+            resp.headers["Access-Control-Allow-Origin"] = "http://127.0.0.1"
         resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Sophie-Token"
         return resp
 
     def build_app(self) -> web.Application:
@@ -204,6 +258,7 @@ class CompanionServer:
         await self.orchestrator.plugin_host.mcp_bridge.sync_configured_servers()
         await self.orchestrator.plugin_host.emit_event("companion.startup", {"ts": time.time()})
         self.orchestrator._spawn_bg(self.orchestrator.warmup_embedding_and_backfill())
+        self.orchestrator._spawn_bg(self.orchestrator.flush_pending_unarchived_turns())
 
     async def _on_cleanup(self, _app: web.Application) -> None:
         await self.orchestrator.stop_generation("server_shutdown")
@@ -244,6 +299,41 @@ class CompanionServer:
         body = await req.json()
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+
+        if isinstance(body.get("mcp"), dict):
+            mcpin = body["mcp"]
+            if isinstance(mcpin.get("servers"), list):
+                existing_servers = ((self.config.raw().get("mcp") or {}).get("servers")) or []
+                existing_by_id = {
+                    str(s.get("id") or s.get("name") or "").strip(): s
+                    for s in existing_servers
+                    if isinstance(s, dict) and str(s.get("id") or s.get("name") or "").strip()
+                }
+                for srv_in in mcpin["servers"]:
+                    if not isinstance(srv_in, dict):
+                        return web.json_response({"ok": False, "error": "Invalid MCP server item"}, status=400)
+                    sid_in = str(srv_in.get("id") or srv_in.get("name") or "").strip()
+                    ex_srv = existing_by_id.get(sid_in)
+                    in_cmd = str(srv_in.get("command") or "").strip()
+                    ex_cmd = str((ex_srv or {}).get("command") or "").strip()
+                    in_args = [str(a) for a in (srv_in.get("args") or [])] if "args" in srv_in else None
+                    ex_args = [str(a) for a in ((ex_srv or {}).get("args") or [])]
+                    if (in_cmd and in_cmd != ex_cmd) or (in_args is not None and in_args != ex_args) or ("env" in srv_in and srv_in.get("env") != (ex_srv or {}).get("env")):
+                        return web.json_response(
+                            {
+                                "ok": False,
+                                "error": "安全保护：禁止通过网页接口写入或修改本地 MCP 启动命令，请在本地 config/settings.toml 中编辑。",
+                            },
+                            status=403,
+                        )
+                    if ex_srv is None and (in_cmd or str(srv_in.get("transport") or "").lower() == "stdio"):
+                        return web.json_response(
+                            {
+                                "ok": False,
+                                "error": "安全保护：禁止通过网页接口新增 stdio 本地进程命令，请在本地 config/settings.toml 中配置。",
+                            },
+                            status=403,
+                        )
 
         def _apply(cur: dict[str, Any]) -> None:
             if isinstance(body.get("app"), dict):
@@ -498,7 +588,38 @@ class CompanionServer:
                 if "enabled" in mcpin:
                     mcpsec["enabled"] = bool(mcpin["enabled"])
                 if isinstance(mcpin.get("servers"), list):
-                    mcpsec["servers"] = mcpin["servers"]
+                    existing_by_id = {
+                        str(s.get("id") or s.get("name") or "").strip(): dict(s)
+                        for s in (mcpsec.get("servers") or [])
+                        if isinstance(s, dict) and str(s.get("id") or s.get("name") or "").strip()
+                    }
+                    sanitized_servers: list[dict[str, Any]] = []
+                    for srv_in in mcpin["servers"]:
+                        if not isinstance(srv_in, dict):
+                            continue
+                        sid_in = str(srv_in.get("id") or srv_in.get("name") or "").strip()
+                        base_srv = dict(existing_by_id.get(sid_in) or {})
+                        if base_srv:
+                            if "enabled" in srv_in:
+                                base_srv["enabled"] = bool(srv_in["enabled"])
+                            if isinstance(srv_in.get("keywords"), list):
+                                base_srv["keywords"] = [str(k).strip() for k in srv_in["keywords"] if str(k).strip()]
+                            if str(base_srv.get("transport") or "").lower() == "http" and "url" in srv_in:
+                                base_srv["url"] = str(srv_in["url"] or "").strip()
+                            sanitized_servers.append(base_srv)
+                        elif str(srv_in.get("transport") or "http").lower() == "http" and srv_in.get("url") and not srv_in.get("command"):
+                            sanitized_servers.append(
+                                {
+                                    "id": sid_in or "http_mcp",
+                                    "transport": "http",
+                                    "url": str(srv_in["url"]).strip(),
+                                    "enabled": bool(srv_in.get("enabled", True)),
+                                    "keywords": [
+                                        str(k).strip() for k in (srv_in.get("keywords") or []) if str(k).strip()
+                                    ],
+                                }
+                            )
+                    mcpsec["servers"] = sanitized_servers
 
         masked = self.config.save_patch(_apply)
         if isinstance(body.get("embedding"), dict):
@@ -940,11 +1061,15 @@ class CompanionServer:
         elif mtype == "desktop.telemetry":
             await self.orchestrator.ingest_desktop_telemetry(payload)
 
+        elif mtype == "desktop.visibility":
+            await self.orchestrator.set_host_hidden(bool(payload.get("hidden", False)))
+
         elif mtype == "game.confirm_reply":
             await self.orchestrator.handle_game_confirm_reply(
                 prompt_id=str(payload.get("prompt_id") or ""),
                 choice=str(payload.get("choice") or "no"),
                 remember_for_app=bool(payload.get("remember_for_app", False)),
+                watch_screen=bool(payload.get("watch_screen", True)),
             )
 
         elif mtype == "game.toggle_manual":
@@ -978,6 +1103,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Sophie Desktop Companion · Stage 2 Core Server")
     parser.add_argument("--host", default=None, help="Bind host (default from settings.toml: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=None, help="Bind port (default from settings.toml: 18790)")
+    parser.add_argument("--auth-token", default=None, help="Session auth token (defaults to SOPHIE_SESSION_TOKEN or random)")
+    parser.add_argument("--no-auth-token", action="store_true", help="Disable session token check (local standalone debug only)")
     args = parser.parse_args()
 
     cfg = ConfigStore()
@@ -988,7 +1115,12 @@ def main() -> None:
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"Security guard: companion_core must bind to loopback only, got {host!r}")
 
-    server = CompanionServer(config=cfg)
+    if args.no_auth_token:
+        boot_token = ""
+    else:
+        boot_token = (args.auth_token or os.environ.get("SOPHIE_SESSION_TOKEN") or "").strip() or secrets.token_urlsafe(24)
+
+    server = CompanionServer(config=cfg, auth_token=boot_token)
     app = server.build_app()
     print(f"[sophie-core] Listening on http://{host}:{port} (pid={os.getpid()})", flush=True)
     web.run_app(app, host=host, port=port, print=None)

@@ -21,6 +21,7 @@ from html.parser import HTMLParser
 import ipaddress
 import re
 import socket
+import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -55,7 +56,22 @@ _BUILTIN_KNOWN_PHENOMENA: dict[str, str] = {
     "wechat": "一条条冒出绿色与白色对话气泡的传讯信箱",
     "qq": "热闹闪烁着好友头像与贴纸画片的传讯匣子",
     "bilibili": "画面上方会飘过一排排白色热闹评语飞字的活动影像画卷",
+    "winword": "铺开的洁白羊皮书页上排列着整齐的段落字迹",
+    "excel": "划分成无数细密方格与数字的账本表格",
+    "powerpnt": "一张张绘着醒目标题与插图的演示画片",
+    "wps": "铺展着书信文稿与表格的办公书案",
+    "acrobat": "装订整齐的书卷与印章文书阅览视窗",
+    "notepad": "朴素干净的纯白便笺纸",
+    "obsidian": "用丝线将无数笔记卡片串联起来的知识星图",
+    "notion": "分门别类收纳着笔记与清单的手账工坊",
+    "krita": "摆满颜料色盘、画笔与透明图层的魔法画架",
+    "photoshop": "层层叠叠施展光影修饰与色彩调合的画师工坊",
+    "clipstudiopaint": "勾勒细腻墨线与分镜格的插画画架",
+    "potplayer": "正在放映活动影像与故事画卷的暗色放映匣",
+    "vlc": "竖着橙色路锥徽记的活动影像放映匣",
 }
+
+_PROBE_RETRY_COOLDOWN_SEC = 1800.0
 
 _SYSTEM_SKIP_PROCS = frozenset(
     {
@@ -163,6 +179,7 @@ class WebSearchPlugin:
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self._probing_keys: set[str] = set()
+        self._probe_retry_after: dict[str, float] = {}
 
     def _search_cfg(self) -> dict[str, Any]:
         return self.ctx.config.raw().get("search") or {}
@@ -253,11 +270,17 @@ class WebSearchPlugin:
                 self.ctx.db.save_web_phenomenon(pkey, phenom)
                 return phenom
 
+        now = time.time()
+        if now < self._probe_retry_after.get(pkey, 0.0):
+            return ""
+
+        clean_proc = re.sub(r"\.exe$", "", (display_name or pkey).strip(), flags=re.IGNORECASE).strip() or pkey
         self._probing_keys.add(pkey)
         try:
             snippets_text = ""
             try:
-                query = f"{display_name} {window_title[:36]} 是什么游戏 软件 画面".strip()
+                # PRIVACY HARD RULE: Never include `window_title` (which may contain private document filenames) in external web queries!
+                query = f"{clean_proc} 是什么游戏 软件 画面".strip()
                 results = await self.raw_search(query, max_results=3)
                 if results:
                     snippets_text = "\n".join(
@@ -267,10 +290,13 @@ class WebSearchPlugin:
                 self.ctx.logger.debug("Web probe search fallback for %s: %s", pkey, exc)
 
             if not self.ctx.config.has_llm_key():
-                fallback_phenom = f"发光玻璃板上正映出名为「{window_title[:28] or display_name}」的异界活动画卷"
-                if snippets_text:
-                    self.ctx.db.save_web_phenomenon(pkey, fallback_phenom)
+                self._probe_retry_after[pkey] = now + _PROBE_RETRY_COOLDOWN_SEC
+                fallback_phenom = f"发光玻璃板上正映出名为「{clean_proc[:28]}」的异界活动画卷"
+                self.ctx.db.save_web_phenomenon(pkey, fallback_phenom)
                 return fallback_phenom
+
+            if not snippets_text:
+                self._probe_retry_after[pkey] = now + _PROBE_RETRY_COOLDOWN_SEC
 
             sys_filter = (
                 "你是『异世界视觉滤镜提炼器』。请把输入的现代电脑程序/游戏信息，提炼成 **1 句不超过 55 字的纯肉眼客观画面动作描述**，供从未见过现代科技的异世界小炼金术士透过玻璃板观看。\n"
@@ -280,9 +306,8 @@ class WebSearchPlugin:
                 "- 输入 Premiere.exe -> 画面下方排列着一条条彩色的影像与声音轨道，正在用剪刀标尺拼接活动画卷"
             )
             user_prompt = (
-                f"程序进程名：{display_name}\n"
-                f"窗口标题：{window_title[:80]}\n"
-                f"参考检索摘要：\n{snippets_text or '（无联网摘要，请仅凭进程与窗口标题推断画面景象，若不确定就如实描述窗口标题字样）'}\n\n"
+                f"程序进程名：{clean_proc}\n"
+                f"参考检索摘要：\n{snippets_text or '（无联网摘要，请仅凭程序进程名推断常见画面景象，若不确定就概括为发光玻璃板上的异界活动画卷）'}\n\n"
                 "请只输出那 1 句纯肉眼画面现象描述："
             )
             distilled = (await self.ctx.llm_generate(user_prompt, system_prompt=sys_filter, slot="fast_gate", temperature=0.2)).strip()
@@ -290,8 +315,11 @@ class WebSearchPlugin:
             if distilled:
                 self.ctx.db.save_web_phenomenon(pkey, distilled)
                 await self.ctx.emit_ui_event("handbook.cognition_updated", self.ctx.db.get_app_cognition(pkey))
+            else:
+                self._probe_retry_after[pkey] = now + _PROBE_RETRY_COOLDOWN_SEC
             return distilled
         except Exception as exc:
+            self._probe_retry_after[pkey] = time.time() + _PROBE_RETRY_COOLDOWN_SEC
             self.ctx.logger.debug("App phenomenon distillation skipped for %s: %s", pkey, exc)
             return ""
         finally:

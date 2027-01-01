@@ -23,6 +23,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any
@@ -138,6 +139,78 @@ class PluginContext:
         await self._host.ui_broadcast_callback(event_type, payload)
 
 
+_GENERIC_MCP_VERB_TOKENS = frozenset(
+    {"get", "set", "list", "read", "write", "run", "call", "create", "update", "delete", "fetch", "post", "put", "mcp", "tool", "from"}
+)
+_MCP_DOMAIN_ZH_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "calendar": ("日历", "日程", "安排", "会议", "约会"),
+    "event": ("日程", "安排", "活动", "日历", "会议"),
+    "events": ("日程", "安排", "活动", "日历", "会议"),
+    "schedule": ("日程", "排期", "安排", "时间表"),
+    "agenda": ("日程", "议程", "安排"),
+    "meeting": ("会议", "开会", "日程"),
+    "reminder": ("提醒", "备忘", "待办"),
+    "todo": ("待办", "清单", "任务"),
+    "todos": ("待办", "清单", "任务"),
+    "task": ("任务", "待办"),
+    "tasks": ("任务", "待办"),
+    "weather": ("天气", "气温", "下雨", "温度"),
+    "forecast": ("天气", "预报", "气温"),
+    "mail": ("邮件", "邮箱", "收件箱"),
+    "email": ("邮件", "邮箱", "收件箱"),
+    "gmail": ("邮件", "邮箱", "收件箱"),
+    "note": ("笔记", "备忘", "手记"),
+    "notes": ("笔记", "备忘", "手记"),
+    "file": ("文件", "文档"),
+    "files": ("文件", "文档"),
+    "search": ("搜一下", "查一下", "查询", "搜索"),
+    "browser": ("网页", "浏览器", "打开网站"),
+    "time": ("几点", "时间", "日期"),
+    "clock": ("几点", "时间"),
+}
+
+
+def build_mcp_trigger_keywords(
+    server_id: str,
+    tool_name: str,
+    description: str = "",
+    custom_keywords: list[str] | tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Derive rich bilingual wake keywords from server config, tool name stems, and tool description."""
+    kws: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        clean = (val or "").strip().lower()
+        if len(clean) >= 2 and clean not in seen:
+            seen.add(clean)
+            kws.append(clean)
+
+    _add(server_id)
+    _add(tool_name)
+    for ck in custom_keywords:
+        _add(str(ck))
+
+    # Split snake_case / kebab-case / camelCase stems from server_id and tool_name
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", f"{server_id}_{tool_name} {description}")
+    for stem in re.findall(r"[A-Za-z0-9]+", camel_split):
+        low_stem = stem.lower()
+        if len(low_stem) >= 3 and low_stem not in _GENERIC_MCP_VERB_TOKENS:
+            _add(low_stem)
+        for zh_kw in _MCP_DOMAIN_ZH_SYNONYMS.get(low_stem, ()):
+            _add(zh_kw)
+
+    # Extract 2~6 char Chinese phrases & 2-char bigrams from tool description
+    for cjk_run in re.findall(r"[\u4e00-\u9fff]{2,}", description or ""):
+        if len(cjk_run) <= 6:
+            _add(cjk_run)
+        else:
+            for idx in range(0, min(len(cjk_run) - 1, 10)):
+                _add(cjk_run[idx : idx + 2])
+
+    return tuple(kws)
+
+
 class SimpleMCPClientBridge:
     """Built-in lightweight JSON-RPC 2.0 MCP passthrough (stdio & HTTP) mounting external MCP tools into Socket 5."""
 
@@ -156,20 +229,35 @@ class SimpleMCPClientBridge:
                 continue
             sid = str(srv.get("id") or srv.get("name") or "mcp").strip().lower()
             transport = str(srv.get("transport") or ("http" if srv.get("url") else "stdio")).strip().lower()
+            raw_kws = srv.get("keywords") or srv.get("trigger_keywords") or []
+            custom_kws = [str(k).strip() for k in raw_kws if str(k).strip()] if isinstance(raw_kws, list) else []
             try:
                 if transport == "http" and srv.get("url"):
-                    mounted += await self._mount_http_mcp(sid, str(srv["url"]).strip(), srv.get("headers") or {})
+                    mounted += await self._mount_http_mcp(
+                        sid,
+                        str(srv["url"]).strip(),
+                        srv.get("headers") or {},
+                        custom_keywords=custom_kws,
+                    )
                 elif transport == "stdio" and srv.get("command"):
                     mounted += await self._mount_stdio_mcp(
                         sid,
                         str(srv["command"]).strip(),
                         [str(a) for a in (srv.get("args") or [])],
+                        custom_keywords=custom_kws,
                     )
             except Exception as exc:
                 logger.warning("External MCP server %s skipped due to error: %s", sid, exc)
         return mounted
 
-    async def _mount_http_mcp(self, server_id: str, url: str, extra_headers: dict[str, str]) -> int:
+    async def _mount_http_mcp(
+        self,
+        server_id: str,
+        url: str,
+        extra_headers: dict[str, str],
+        *,
+        custom_keywords: list[str] | tuple[str, ...] = (),
+    ) -> int:
         headers = {"Content-Type": "application/json", "Accept": "application/json", **extra_headers}
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as sess:
@@ -203,9 +291,7 @@ class SimpleMCPClientBridge:
             full_name = f"mcp_{server_id}_{tname}"[:60]
             desc = str(item.get("description") or f"MCP tool {tname} from {server_id}")
             params = item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {"type": "object", "properties": {}}
-            kws = tuple(
-                [w for w in (server_id, tname, *(srv_kw for srv_kw in desc.split()[:4])) if len(w) >= 2]
-            )
+            kws = build_mcp_trigger_keywords(server_id, tname, desc, custom_keywords)
 
             async def _call_http(args: dict[str, Any], _tname: str = tname) -> str:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as cs:
@@ -235,7 +321,14 @@ class SimpleMCPClientBridge:
             count += 1
         return count
 
-    async def _mount_stdio_mcp(self, server_id: str, command: str, args: list[str]) -> int:
+    async def _mount_stdio_mcp(
+        self,
+        server_id: str,
+        command: str,
+        args: list[str],
+        *,
+        custom_keywords: list[str] | tuple[str, ...] = (),
+    ) -> int:
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         proc = await asyncio.create_subprocess_exec(
             command,
@@ -301,7 +394,7 @@ class SimpleMCPClientBridge:
                 f"mcp:{server_id}",
                 {"name": full_name, "description": desc, "parameters": params},
                 _call_stdio,
-                trigger_keywords=(server_id, tname),
+                trigger_keywords=build_mcp_trigger_keywords(server_id, tname, desc, custom_keywords),
             )
             count += 1
         return count

@@ -74,7 +74,7 @@ def compute_cognition_stage(
         return 3, "Stage 3 · 老搭档里程碑"
     if accompanied_minutes >= 300.0:  # 5 ~ 30 hours
         return 2, "Stage 2 · 默契常客"
-    if has_user_taught_note or launch_count >= 3 or accompanied_minutes >= 30.0:
+    if has_user_taught_note or accompanied_minutes >= 30.0 or (launch_count >= 3 and accompanied_minutes >= 5.0):
         return 1, "Stage 1 · 懵懂学舌"
     return 0, "Stage 0 · 初见未知"
 
@@ -258,6 +258,22 @@ class CompanionDatabase:
         cur.execute(
             "INSERT OR IGNORE INTO affection_state (id, score, locked) VALUES (1, 10.0, 0);"
         )
+        try:
+            cur.execute("ALTER TABLE app_cognition ADD COLUMN last_seen_pid INTEGER NOT NULL DEFAULT 0;")
+        except sqlite3.OperationalError:
+            pass
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pending_chat_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                era_id TEXT NOT NULL DEFAULT 'a17_novice',
+                user_text TEXT NOT NULL,
+                assistant_text TEXT NOT NULL,
+                fg_app_json TEXT NOT NULL DEFAULT '{}',
+                created_ts REAL NOT NULL
+            );
+            """
+        )
         conn.commit()
 
     # =========================================================================
@@ -277,6 +293,7 @@ class CompanionDatabase:
         delta_seconds: float,
         *,
         is_new_switch: bool = False,
+        pid: int = 0,
     ) -> dict[str, Any]:
         pkey = self.normalize_process_key(process_name)
         if not pkey:
@@ -284,6 +301,7 @@ class CompanionDatabase:
         now = time.time()
         disp = (process_name or pkey).strip()
         clean_title = (window_title or "").strip()[:140]
+        clean_pid = max(0, int(pid or 0))
 
         with self._lock:
             conn = self.ensure_open()
@@ -296,28 +314,116 @@ class CompanionDatabase:
                     """
                     INSERT INTO app_cognition (
                         process_key, display_name, last_window_title, launch_count,
-                        accompanied_seconds, first_seen_ts, last_seen_ts
-                    ) VALUES (?, ?, ?, 1, ?, ?, ?)
+                        accompanied_seconds, first_seen_ts, last_seen_ts, last_seen_pid
+                    ) VALUES (?, ?, ?, 1, ?, ?, ?, ?)
                     """,
-                    (pkey, disp, clean_title, max(0.0, float(delta_seconds)), now, now),
+                    (pkey, disp, clean_title, max(0.0, float(delta_seconds)), now, now, clean_pid),
                 )
             else:
-                inc_launch = 1 if is_new_switch else 0
+                prev_pid = int(row["last_seen_pid"]) if "last_seen_pid" in row.keys() else 0
+                prev_seen_ts = float(row["last_seen_ts"] or 0.0)
+                if clean_pid > 0:
+                    inc_launch = 1 if (prev_pid > 0 and clean_pid != prev_pid) else 0
+                    next_pid = clean_pid
+                else:
+                    inc_launch = 1 if (is_new_switch and (now - prev_seen_ts) >= 1800.0) else 0
+                    next_pid = prev_pid
                 conn.execute(
                     """
                     UPDATE app_cognition
                     SET last_window_title = CASE WHEN ? != '' THEN ? ELSE last_window_title END,
                         launch_count = launch_count + ?,
                         accompanied_seconds = accompanied_seconds + ?,
-                        last_seen_ts = ?
+                        last_seen_ts = ?,
+                        last_seen_pid = ?
                     WHERE process_key = ?
                     """,
-                    (clean_title, clean_title, inc_launch, max(0.0, float(delta_seconds)), now, pkey),
+                    (clean_title, clean_title, inc_launch, max(0.0, float(delta_seconds)), now, next_pid, pkey),
                 )
             conn.commit()
             updated = self.get_app_cognition(pkey)
             updated["is_first_ever"] = is_first_ever
             return updated
+
+    def enqueue_pending_turn(
+        self,
+        *,
+        era_id: str,
+        user_text: str,
+        assistant_text: str,
+        fg_app: dict[str, Any] | None = None,
+        now_ts: float | None = None,
+    ) -> int:
+        now = float(now_ts if now_ts is not None else time.time())
+        fg_json = json.dumps(fg_app or {}, ensure_ascii=False)
+        with self._lock:
+            conn = self.ensure_open()
+            cur = conn.execute(
+                """
+                INSERT INTO pending_chat_turns (era_id, user_text, assistant_text, fg_app_json, created_ts)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                ((era_id or "a17_novice").strip() or "a17_novice", user_text, assistant_text, fg_json, now),
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def list_pending_turns(self, *, era_id: str | None = None, limit: int = 16) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self.ensure_open()
+            if era_id:
+                rows = conn.execute(
+                    "SELECT * FROM pending_chat_turns WHERE era_id = ? ORDER BY id ASC LIMIT ?",
+                    (str(era_id), max(1, int(limit))),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM pending_chat_turns ORDER BY id ASC LIMIT ?",
+                    (max(1, int(limit)),),
+                ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                try:
+                    fg = json.loads(r["fg_app_json"] or "{}")
+                except Exception:
+                    fg = {}
+                out.append(
+                    {
+                        "id": int(r["id"]),
+                        "era_id": str(r["era_id"]),
+                        "user": str(r["user_text"]),
+                        "assistant": str(r["assistant_text"]),
+                        "fg_app": fg if isinstance(fg, dict) else {},
+                        "ts": float(r["created_ts"]),
+                    }
+                )
+            return out
+
+    def count_pending_turns(self, *, era_id: str | None = None) -> int:
+        with self._lock:
+            conn = self.ensure_open()
+            if era_id:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pending_chat_turns WHERE era_id = ?",
+                    (str(era_id),),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM pending_chat_turns").fetchone()
+            return int(row["cnt"] or 0) if row else 0
+
+    def delete_pending_turns(self, turn_ids: list[int]) -> int:
+        clean_ids = [int(i) for i in turn_ids if int(i) > 0]
+        if not clean_ids:
+            return 0
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self._lock:
+            conn = self.ensure_open()
+            cur = conn.execute(
+                f"DELETE FROM pending_chat_turns WHERE id IN ({placeholders})",
+                tuple(clean_ids),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
 
     def get_app_cognition(self, process_name_or_key: str) -> dict[str, Any]:
         pkey = self.normalize_process_key(process_name_or_key)
@@ -430,7 +536,7 @@ class CompanionDatabase:
             return None
         if cog["recipe_unlocked"] and not force:
             return None
-        if not force and cog["accompanied_minutes"] < min_minutes and cog["launch_count"] < 4:
+        if not force and cog["accompanied_minutes"] < min_minutes:
             return None
 
         pkey = cog["process_key"]
