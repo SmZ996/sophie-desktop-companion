@@ -26,7 +26,13 @@ import time
 from typing import Any, Callable
 import uuid
 
+from companion_core.cognition_v2 import (
+    BLIND_BOX_TITLE_PLACEHOLDER,
+    CognitionV2Manager,
+    parse_slot_e_archival_payload,
+)
 from companion_core.config import (
+    ERAS_DIR,
     REPO_ROOT,
     SOPHIE_EXPRESSIONS,
     SOPHIE_MOTIONS,
@@ -37,7 +43,9 @@ from companion_core.config import (
 from companion_core.embeddings import LocalEmbeddingService
 from companion_core.llm_router import ChatMsg, FiveSlotRouter, ImageAttachment, LLMProviderError
 from companion_core.plugin_host import PluginHost
+from companion_core.rhythm_spectrum import RhythmSpectrumEngine
 from companion_core.storage import CompanionDatabase, build_world_cognition_prompt_block
+from companion_core.stt import STTManager
 from companion_core.tag_parser import (
     EmittedBubbleChunk,
     StreamingBubbleChunker,
@@ -46,6 +54,7 @@ from companion_core.tag_parser import (
     is_valid_japanese_voice_line,
     strip_all_tags_to_plain,
 )
+from companion_core.timeline_engine import WorkshopTimelineEngine
 from companion_core.tts import TTSService
 
 logger = logging.getLogger("sophie.orchestrator")
@@ -211,6 +220,16 @@ class CompanionOrchestrator:
         )
         self.plugin_host.load_all()
 
+        # Stage 4 Companion Evolution Engines
+        self.cognition_v2 = CognitionV2Manager(self.db, self.embedder)
+        self.rhythm = RhythmSpectrumEngine(self.db)
+        self.timeline = WorkshopTimelineEngine(self.db, eras_dir=ERAS_DIR, embedder=self.embedder)
+        self.stt = STTManager(
+            self.config,
+            launch_chat=self._on_stt_voice_chat,
+            interrupt_brain=self.stop_generation,
+        )
+
         self._short_history: deque[dict[str, str]] = deque(maxlen=10)
         self._unarchived_turns: list[dict[str, Any]] = []
         self._active_gen_task: asyncio.Task[Any] | None = None
@@ -252,6 +271,16 @@ class CompanionOrchestrator:
         self._fs_candidate_key: tuple[str, int] | None = None
         self._fs_candidate_since: float = 0.0
         self._dismissed_game_keys: set[tuple[str, int]] = set()
+        self._last_proactive_awaiting_reply_ts: float = 0.0
+        self._last_proactive_pkey: str = ""
+        self._first_wake_checked_date: str = ""
+
+    async def _on_stt_voice_chat(self, spoken_text: str, turn_epoch: int) -> None:
+        clean = (spoken_text or "").strip()
+        if not clean:
+            return
+        req_id = f"stt-{turn_epoch}-{uuid.uuid4().hex[:6]}"
+        await self.start_user_chat(req_id=req_id, text=clean, attachments=[])
 
     def _spawn_bg(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -265,6 +294,7 @@ class CompanionOrchestrator:
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         self._bg_tasks.clear()
+        await self.stt.stop()
         await self.embedder.close()
 
     def get_embedding_status(self) -> dict[str, Any]:
@@ -360,6 +390,7 @@ class CompanionOrchestrator:
         source: str = "system",
     ) -> None:
         utt_id = utterance_id or f"utt-{uuid.uuid4().hex[:8]}"
+        self.stt.register_assistant_speech(text, spoken_text=ja, utterance_id=utt_id)
         audio_b64: str | None = None
         audio_mime: str | None = None
         mode = "bubble_only"
@@ -456,10 +487,17 @@ class CompanionOrchestrator:
     async def stop_generation(self, reason: str = "user_stopped") -> bool:
         """Immediately cancel in-flight streaming LLM & TTS and instruct frontend to close mouth."""
         cancelled = False
+        was_proactive = self._active_gen_kind == "proactive"
         if self._active_gen_task and not self._active_gen_task.done():
             self._active_gen_task.cancel()
             cancelled = True
         self._active_gen_kind = ""
+        if reason == "user_button_stop" and was_proactive:
+            pkey = str(self.current_foreground_app.get("process_key") or self._last_proactive_pkey or "").strip()
+            if pkey:
+                self.rhythm.record_feedback(pkey, "user_clicked_stop")
+            self._last_proactive_awaiting_reply_ts = 0.0
+        self.stt.on_brain_state_changed("idle")
         await self.ws_broadcast(
             {
                 "type": "assistant.stopped",
@@ -485,6 +523,16 @@ class CompanionOrchestrator:
     ) -> None:
         """Cancel any prior stream and launch a new non-blocking streaming reply task."""
         self.register_user_activity()
+        now = time.time()
+        fg_pkey = str(self.current_foreground_app.get("process_key") or "").strip()
+        if self._last_proactive_awaiting_reply_ts > 0 and (now - self._last_proactive_awaiting_reply_ts) <= 90.0:
+            target_pkey = self._last_proactive_pkey or fg_pkey
+            if target_pkey:
+                self.rhythm.record_feedback(target_pkey, "user_replied")
+            self._last_proactive_awaiting_reply_ts = 0.0
+        elif fg_pkey:
+            self.rhythm.record_feedback(fg_pkey, "user_initiated_chat")
+
         if self._active_gen_task and not self._active_gen_task.done():
             self._active_gen_task.cancel()
             try:
@@ -539,9 +587,9 @@ class CompanionOrchestrator:
         else:
             parts.append(SINGLE_TRACK_ZH_PROTOCOL_PROMPT)
 
-        # Axis 1: 4-Stage Real App World Cognition Lock
+        # Axis 1: Dual-Track Orthogonal World Cognition Lock (Stage 0 Physical Blind Box + Concept Cards)
         if include_foreground_cognition:
-            cog_block = build_world_cognition_prompt_block(
+            cog_block = await self.cognition_v2.build_dual_track_cognition_prompt(
                 self.current_foreground_app,
                 has_live_image=has_live_image,
             )
@@ -638,6 +686,7 @@ class CompanionOrchestrator:
             )
             return
 
+        self.stt.on_brain_state_changed("generating")
         await self.ws_broadcast(
             {
                 "type": "assistant.state",
@@ -766,6 +815,7 @@ class CompanionOrchestrator:
                     },
                 }
             )
+            self.stt.on_brain_state_changed("idle")
             await self.ws_broadcast(
                 {
                     "type": "assistant.state",
@@ -777,6 +827,7 @@ class CompanionOrchestrator:
             # Fire non-blocking post-reply background hooks:
             # 1) MaiBot async JSON affection scoring (Slot A)
             # 2) User-teaching app handbook note extraction & batch memory archivist (Slot E)
+            # 3) Auto-resolve any matching open thread user already brought up
             if plain_reply:
                 self._spawn_bg(
                     self.plugin_host.emit_event(
@@ -792,6 +843,12 @@ class CompanionOrchestrator:
                     )
                 )
                 self._spawn_bg(self._maybe_extract_teaching_or_archive(full_user_text, plain_reply))
+                self._spawn_bg(
+                    self.cognition_v2.resolve_matching_threads_on_user_chat(
+                        era_id=era_id,
+                        user_text=full_user_text,
+                    )
+                )
 
         except asyncio.CancelledError:
             logger.info("Generation %s cancelled by user stop", req_id)
@@ -860,6 +917,7 @@ class CompanionOrchestrator:
             if cand and not is_duplicate_fallback_ja(cand, prior_explicit_ja):
                 ja_to_speak = cand
 
+        self.stt.on_brain_state_changed("speaking", active_utterance_id=utt_id)
         await self.ws_broadcast(
             {
                 "type": "assistant.state",
@@ -893,8 +951,8 @@ class CompanionOrchestrator:
             sys_e = (
                 "你是苏菲《异界观测手账》的后台记录员（温度0.2，只输出纯 JSON）。\n"
                 "判断搭档刚才这句话是不是在向苏菲解释当前屏幕上的器物/游戏/工作是什么。\n"
-                "如果是，请以苏菲自己做笔记的第一人称可爱口吻（不超过 70 字，保留搭档教她的说法，哪怕是哄她的有趣比喻也照记！）写出 `sophie_note`；如果不是解释，返回 `{\"is_teaching\": false}`。\n"
-                '输出格式：{"is_teaching": true, "sophie_note": "搭档说这个叫塔科夫，是背着大包去废墟厂房里捡宝贝并找出口撤退的试炼！"}'
+                "如果是，请以苏菲自己做笔记的第一人称可爱口吻（不超过 70 字，保留搭档教她的说法，哪怕是哄她的有趣比喻也照记！）写出 `sophie_note`，若搭档亲口说出了这个地方/游戏/软件的称呼则填入 `taught_alias`；如果不是解释，返回 `{\"is_teaching\": false}`。\n"
+                '输出格式：{"is_teaching": true, "taught_alias": "塔科夫", "sophie_note": "搭档说这个叫塔科夫，是背着大包去废墟厂房里捡宝贝并找出口撤退的试炼！"}'
             )
             try:
                 out = await self.router.complete(
@@ -918,6 +976,10 @@ class CompanionOrchestrator:
                             note_str,
                             era_id=era_id,
                         )
+                        alias_str = str(obj.get("taught_alias") or "").strip()[:48]
+                        self.cognition_v2.reveal_app_true_name(
+                            fg["process_key"], player_taught_alias=alias_str
+                        )
                         if updated_cog.get("note_entry_id"):
                             self.schedule_entry_embedding(
                                 int(updated_cog["note_entry_id"]),
@@ -940,8 +1002,11 @@ class CompanionOrchestrator:
             return 0
         lines = [f"搭档：{t['user']}\n苏菲：{t['assistant']}" for t in batch]
         sys_e = (
-            "你是陪伴记忆整理员（温度0.2，只输出纯 JSON）。请从以下近期对话中提炼 1~3 条值得苏菲长期记住的【关于搭档的喜好、习惯、近期在忙的事或共同约定】。\n"
-            '若全是无实质信息的寒暄则返回 `{"facts": []}`。格式：{"facts": ["搭档熬夜写代码时喜欢喝冰美式", "搭档最近在准备跨年项目"]}'
+            "你是陪伴记忆整理员（温度0.2，只输出纯 JSON）。请从以下近期对话中提炼：\n"
+            "1. `facts`：1~3 条值得长期记住的关于搭档的喜好、习惯或共同约定（无则 `[]`）；\n"
+            "2. `open_threads`：0~1 条搭档提到的【今晚没做完、卡关未过或约定明天/下次再继续】的未完待续事件钩子（含 `summary`、`follow_up_angle`、`context_pattern`；无则 `[]`）；\n"
+            "3. `concept_cards`：0~1 条严格剥离一切游戏/软件专有商标名与现代技术黑话（禁含 FPS/IDE/UI/编译器/浏览器等）的异世界通用器物见闻（含 `title`、`phenomenon_pattern`、`sophie_analogy`；无把握则 `[]`）。\n"
+            '格式：{"facts": ["..."], "open_threads": [], "concept_cards": []}'
         )
         try:
             res = await self.router.complete(
@@ -952,7 +1017,8 @@ class CompanionOrchestrator:
             m = _JSON_BLOCK_RE.search(res.text or "")
             if not m:
                 return 0
-            facts = json.loads(m.group(0)).get("facts") or []
+            raw_obj = json.loads(m.group(0))
+            facts = raw_obj.get("facts") or []
             added = 0
             _, _, dedup_th = self.embedder.weights()
             for f in facts[:3]:
@@ -979,6 +1045,34 @@ class CompanionOrchestrator:
                         self.db.save_entry_vector(int(entry["id"]), namespace=ns, vector=f_vec)
                     added += 1
                     await self.broadcast_ui_event("handbook.entry_added", entry)
+
+            stage4_payload = parse_slot_e_archival_payload(res.text or "")
+            fg_pkey = ""
+            fg_disp = ""
+            for t_item in reversed(batch):
+                fg_info = t_item.get("fg_app") or {}
+                if fg_info.get("process_key"):
+                    fg_pkey = str(fg_info.get("process_key") or "")
+                    fg_disp = str(fg_info.get("display_name") or "")
+                    break
+            for th in stage4_payload.get("open_threads", [])[:1]:
+                await self.cognition_v2.add_open_thread(
+                    summary=th["summary"],
+                    era_id=era_id,
+                    follow_up_angle=th.get("follow_up_angle", ""),
+                    context_pattern=th.get("context_pattern", ""),
+                    related_process_key=th.get("related_process_key") or fg_pkey,
+                    ttl_days=float(th.get("ttl_days", 4.0)),
+                )
+            for cc in stage4_payload.get("concept_cards", [])[:1]:
+                await self.cognition_v2.upsert_concept_card(
+                    title=cc["title"],
+                    phenomenon_pattern=cc["phenomenon_pattern"],
+                    sophie_analogy=cc["sophie_analogy"],
+                    concept_key=cc.get("concept_key", ""),
+                    source_process_key=cc.get("source_process_key") or fg_pkey,
+                    source_display_name=cc.get("source_display_name") or fg_disp,
+                )
             return added
         except Exception as exc:
             logger.debug("Slot E batch archive skipped: %s", exc)
@@ -1017,6 +1111,7 @@ class CompanionOrchestrator:
     ) -> dict[str, Any]:
         self.companion_mode = "companion_game"
         self.embedder.set_game_mode(True)
+        await self.stt.on_companion_mode_changed("companion_game")
         self.tracked_app_name = (app_name or process_key or "当前游戏").strip()[:48]
         self.tracked_process_key = CompanionDatabase.normalize_process_key(process_key or "")
         self.tracked_pid = int(pid or 0)
@@ -1047,6 +1142,7 @@ class CompanionOrchestrator:
         prev_name = self.tracked_app_name or "刚才的冒险"
         self.companion_mode = "idle"
         self.embedder.set_game_mode(False)
+        await self.stt.on_companion_mode_changed("idle")
         self.tracked_pid = 0
         self.tracked_process_key = ""
         self.tracked_app_name = ""
@@ -1095,6 +1191,7 @@ class CompanionOrchestrator:
 
         self._dismissed_game_keys.add((pkey, pid))
         self.companion_mode = "hibernated" if pid > 0 else "idle"
+        await self.stt.on_companion_mode_changed(self.companion_mode)
         self.tracked_pid = pid if pid > 0 else 0
         self.tracked_process_key = pkey if pid > 0 else ""
         self.tracked_app_name = app_name if pid > 0 else ""
@@ -1140,6 +1237,11 @@ class CompanionOrchestrator:
         # 1. Privacy Blacklist Hard Gate: skip immediately without logging or storing!
         if self._is_blacklisted_window(proc_name, win_title):
             return {"skipped": "privacy_blacklist"}
+
+        if self._last_proactive_awaiting_reply_ts > 0 and (now - self._last_proactive_awaiting_reply_ts) > 95.0:
+            if self._last_proactive_pkey:
+                self.rhythm.record_feedback(self._last_proactive_pkey, "proactive_ignored")
+            self._last_proactive_awaiting_reply_ts = 0.0
 
         perc_cfg = self.config.raw().get("perception") or {}
         away_thresh_sec = max(60.0, float(perc_cfg.get("away_return_minutes", 15)) * 60.0)
@@ -1200,6 +1302,7 @@ class CompanionOrchestrator:
                 elif saved_pref == "no":
                     self._dismissed_game_keys.add(cand_key)
                     self.companion_mode = "hibernated" if pid > 0 else "idle"
+                    await self.stt.on_companion_mode_changed(self.companion_mode)
                     self.tracked_pid = pid if pid > 0 else 0
                     self.tracked_process_key = pkey if pid > 0 else ""
                     self.tracked_app_name = app_label if pid > 0 else ""
@@ -1272,6 +1375,13 @@ class CompanionOrchestrator:
             )
             cog["pid"] = pid
             self.current_foreground_app = cog
+            self.rhythm.ingest_telemetry(
+                process_name=proc_name,
+                window_title=win_title,
+                idle_seconds=idle_sec,
+                is_fullscreen=is_fullscreen,
+                now_ts=now,
+            )
 
             if cog.get("is_first_ever") or not cog.get("web_probed"):
                 self._spawn_bg(
@@ -1364,6 +1474,18 @@ class CompanionOrchestrator:
             min_gap = 25.0 if freq == "high" else (40.0 if freq == "normal" else 90.0)
         else:
             min_gap = 65.0 if freq == "high" else (150.0 if freq == "normal" else 360.0)
+            fg_pkey = str(self.current_foreground_app.get("process_key") or "").strip()
+            if fg_pkey and bool(perc.get("adaptive_rhythm_enabled", True)):
+                tier_map = {"high": "lively", "normal": "normal", "quiet": "quiet", "off": "muted"}
+                rdec = self.rhythm.evaluate_rhythm(
+                    fg_pkey,
+                    base_cooldown_sec=min_gap,
+                    user_frequency_tier=tier_map.get(freq, "normal"),
+                    now_ts=now,
+                )
+                if rdec.suppress_proactive:
+                    return False
+                min_gap = rdec.effective_cooldown_sec
         if now - self.last_proactive_ts < min_gap:
             return False
         return True
@@ -1470,8 +1592,22 @@ class CompanionOrchestrator:
 
         fg = dict(self.current_foreground_app)
         pkey = str(fg.get("process_key") or "").strip()
-        app_disp = str(fg.get("display_name") or "桌面").strip()
-        win_title = str(fg.get("last_window_title") or "").strip()
+        raw_app_disp = str(fg.get("display_name") or "桌面").strip()
+        raw_win_title = str(fg.get("last_window_title") or "").strip()
+        stage_num = int(fg.get("stage", 0)) if pkey else 0
+        id_lock = self.cognition_v2.get_app_identity_lock(pkey) if pkey else {}
+        is_blind_stage0 = (
+            bool(pkey)
+            and stage_num == 0
+            and not bool(id_lock.get("true_name_revealed", False))
+            and not str(fg.get("sophie_notes") or "").strip()
+        )
+        app_disp = (
+            BLIND_BOX_TITLE_PLACEHOLDER
+            if is_blind_stage0
+            else (str(id_lock.get("player_taught_alias") or "").strip() or raw_app_disp)
+        )
+        win_title = "" if is_blind_stage0 else raw_win_title
 
         images, _ = self._parse_attachments(attachments or [])
         vision_on = bool((self.config.raw().get("perception") or {}).get("vision_enabled", True))
@@ -1533,6 +1669,39 @@ class CompanionOrchestrator:
                 "请严格遵守你的时代人设与上方的【四阶段世界认知锁】，自然随意地主动搭一句话，绝不要像汇报监控一样生硬报软件全名！）"
             )
 
+        today_str = time.strftime("%Y-%m-%d")
+        is_first_wake_today = self._first_wake_checked_date != today_str
+        if is_first_wake_today:
+            self._first_wake_checked_date = today_str
+
+        # Stage 4 (02): Poll Cross-Day Open Threads ("未完待续钩子", atomic ask-once-and-resolve)
+        open_thread = None
+        if not is_game_mode:
+            open_thread = await self.cognition_v2.poll_and_consume_open_thread(
+                era_id=self.active_era_id(),
+                current_process_key=pkey,
+                current_phenomenon=str(fg.get("web_phenomenon") or win_title),
+                is_first_wake_of_day=is_first_wake_today,
+            )
+
+        # Stage 4 (04): Parallel Workshop Timeline & Partner Letters resonance during idle / care moments
+        workshop_ev = None
+        if open_thread is None and effective_kind in ("idle_chat", "care_late_night"):
+            workshop_ev = await self.timeline.select_and_consume_event(
+                era_id=self.active_era_id(),
+                affection_score=self.affection_score(),
+                user_state_text=f"{effective_kind} {raw_win_title}".strip(),
+            )
+            if workshop_ev and workshop_ev.get("kind") == "partner_letter":
+                await self.broadcast_ui_event("handbook.letter_received", workshop_ev)
+
+        if open_thread is not None:
+            cue += "\n" + self.cognition_v2.build_open_thread_prompt_injection(open_thread)
+        elif workshop_ev is not None:
+            cue += (
+                f"\n【工坊平行时间线此刻发生的真实小插曲（请自然融进这句话里跟搭档分享共鸣）】：{workshop_ev['prompt_fact']}"
+            )
+
         cue += "\n【强制格式】：本次主动搭话只说 1 句自然短口语（45 字以内，仅在开头输出 1 组标签，绝不多段长篇大论）。"
         if self._recent_proactive_lines:
             recent_block = "\n".join(f"- {line}" for line in self._recent_proactive_lines)
@@ -1545,6 +1714,7 @@ class CompanionOrchestrator:
         collected_chunks: list[EmittedBubbleChunk] = []
         chunker = StreamingBubbleChunker(soft_max_chars=120)
 
+        self.stt.on_brain_state_changed("generating")
         await self.ws_broadcast(
             {
                 "type": "assistant.state",
@@ -1598,7 +1768,15 @@ class CompanionOrchestrator:
             if not plain_reply or "[SILENT]" in plain_reply.upper():
                 return False
 
+            if posture is None and pkey and not is_game_mode:
+                rdec = self.rhythm.evaluate_rhythm(pkey)
+                if rdec.recommended_posture in SOPHIE_POSTURES:
+                    posture = rdec.recommended_posture
+
             self._recent_proactive_lines.append(plain_reply[:60])
+            self._last_proactive_awaiting_reply_ts = time.time()
+            self._last_proactive_pkey = pkey
+            self.stt.on_brain_state_changed("speaking", active_utterance_id=utt_id)
             await self.ws_broadcast(
                 {
                     "type": "assistant.state",
@@ -1666,6 +1844,7 @@ class CompanionOrchestrator:
         finally:
             if self._active_req_id == req_id:
                 self._active_gen_kind = ""
+                self.stt.on_brain_state_changed("idle")
                 await self.ws_broadcast(
                     {
                         "type": "assistant.state",
@@ -1858,6 +2037,7 @@ class CompanionOrchestrator:
         finally:
             if self._active_req_id == req_id:
                 self._active_gen_kind = ""
+                self.stt.on_brain_state_changed("idle")
                 await self.ws_broadcast(
                     {
                         "type": "assistant.state",

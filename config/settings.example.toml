@@ -286,7 +286,53 @@ enabled = [
   "affection_system",
   "web_search",
   "example_media_control",
+  "season_weather",
 ]
+disabled = []
+
+# ==============================================================================
+# Stage 4 · 实时语音输入耳朵（STT 三通道：按住说话 PTT / 免提防回声 Auto）
+# ==============================================================================
+[stt]
+enabled = false
+# mode: "ptt" (推荐默认：按住热键说话，松手即发，打游戏零误触) | "auto" (免提自动对话，内置双语防扬声器回声与开口秒打断)
+mode = "ptt"
+# provider: "bailian" (阿里百炼 Qwen-Audio 流式) | "soniox" (Soniox Realtime v6) | "local_offline" (本机 SenseVoice 免 Key 离线)
+provider = "bailian"
+ptt_hotkey = "Mouse4"
+pause_in_companion_game = true
+hotwords_enabled = true
+proxy_url = ""
+
+[stt.bailian]
+api_key_env = "DASHSCOPE_API_KEY"
+api_key = ""
+model = "qwen-audio-3.1-asr-flash-streaming"
+region = "auto"
+
+[stt.soniox]
+api_key_env = "SONIOX_API_KEY"
+api_key = ""
+model = "stt-rt-v6"
+
+[stt.local_offline]
+base_url = "http://127.0.0.1:9890"
+endpoint = "/api/v1/asr"
+model = "sensevoice-small"
+energy_threshold = 420.0
+silence_duration_ms = 650
+max_segment_sec = 18.0
+
+# ==============================================================================
+# Stage 4 · 节气 / 玩家生日 / 可选低频天气感知（常态晴天 0 Token 开销）
+# ==============================================================================
+[season_weather]
+enabled = true
+# 玩家生日（格式 "MM-DD"，如 "05-20"；当日首次唤醒触发专属星屑庆贺）
+birthday_mmdd = ""
+# 免定位天气开关与城市名（默认关闭不连外网；开启并填如 "Shanghai" 或 "Beijing" 后每 45 分钟低频缓存一次）
+weather_enabled = false
+city = ""
 
 [mcp]
 # 外部标准 MCP 服务列表（可供 `plugins/` 或 `mcp_bridge` 透传给 Slot D）

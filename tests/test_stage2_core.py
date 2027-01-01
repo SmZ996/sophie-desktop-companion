@@ -308,7 +308,9 @@ class TestDualAxisStorageAndPlugins(unittest.IsolatedAsyncioTestCase):
         )
         orch.last_proactive_ts = 0.0
         await orch.trigger_proactive_banter(trigger_kind="window_dwell", force_allow=True)
-        self.assertIn("Code.exe", seen_user_cues[-1])
+        # Stage 4 upgrade: Stage 0 unrevealed app uses physical blind-box placeholder in window_dwell cue
+        self.assertIn("正在使用『一面尚未得知真名的奇妙景象』", seen_user_cues[-1])
+        self.assertNotIn("Code.exe", seen_user_cues[-1])
 
         # Second time on the same window -> must switch to idle_chat without foreground cognition!
         orch.last_proactive_ts = 0.0

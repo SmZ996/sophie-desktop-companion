@@ -46,17 +46,29 @@
       - 真实 Electron 35.7.5 桌面宿主 `--smoke-test`（`?v=18`，隔离端口 `18794`）：`SMOKE_EXIT=0`，`win32BridgeReady: true`，`companionCoreReady: true`，`fullLayers: 58`，`chibiLayers: 16`，`companionUiReady: true`，退出零残留；
       - 驾驶员完成桌面日常挂机、双语聊天配音、全区域双击触摸、主动看屏、游戏陪玩试玩与本地嵌入降级全流程实机验收，确认 `Stage 2` 完结封版（`driver-accepted`）；所有实战经验与 10 条跨项目避坑铁律已沉淀入 [`2.5D立绘动态化实验总结与避坑手册.md`](2.5D立绘动态化实验总结与避坑手册.md) 第 7~8 节。
 
-- **Stage 3.0（`A17` 双皮肤 WebGL2 零闪烁热切换架构 + 官方动画/Live2D 幼态精修皮肤 `sophie_a17_noco` `v1.5-C` · `?v=24`）**：`已完成（driver-accepted）`
+- **Stage 3.0（`A17` 双皮肤 WebGL2 零闪烁热切换架构 + 官方动画/Live2D 幼态精修皮肤 `sophie_a17_noco` `v1.5-C` · `?v=24`）**：`已完成（driver-accepted，tag: stage3.0-driver-accepted）`
   - **双皮肤并存与零泄漏热切换交付物**：
     1. **主皮肤 `skins/sophie_a17/`（默认 · 初版清爽动画风）**：`web_25d/assets/skins/sophie_a17_full/` 与 `tools/build_full_a17.py` 100% 保持 `Stage 1A.2` 标杆原态不变，全身同源赛璐璐线条，长句对口型与全表情切换稳定顺眼；
     2. **可替换精修皮肤 `skins/sophie_a17_noco/`（官方动画/Live2D 幼态精修版 `v1.5-C`）**：`web_25d/assets/skins/sophie_a17_noco_full/`（58 层，`manifest.json` `version: 1A.5-official-live2d-v1.5`）+ `tools/build_full_a17_noco.py`；在保留初版深酒红发色、刘海中段水平天使环高光（防头顶高光显大脑门）及右侧饱满厚发平衡侧马尾重心三大动态顺眼要素的基础上，融合右侧外挂双细发环、16 岁短下庭小尖下巴、高拱饱满圆弧上睫毛自然半包「上酒红→下暖金琥珀」渐变虹膜，消除切件上三白瞪眼、鼻梁粉灰暗影与刘海缝隙薄横眉重影；
     3. **WebGL2 无闪烁热切换与显存零泄漏（`sophie25d.js` + `sophie_chibi.js` + `companion_ui.js`）**：引擎动态读取当前皮肤 `manifest.json` 的 `anchors / mouth` 五官锚点；切换衣柜卡片时后台预加载新纹理与深度图、就绪后单帧原子切换，并通过 `_disposeLayerList` 完整 `gl.deleteTexture / deleteVertexArray / deleteBuffer` 释放旧显存；同时支持桌面陪伴后端 `/api/era-skin/switch` 持久化与纯离线网页预览 `localStorage` 回退。
 
+- **Stage 4 第一批 · 七大后端核心进化模块与双时代工坊来信库（`00 + 01 + 02 + 03 + 04 + 05 + 09` 后端层）**：`已完成总装接线与实机宿主冒烟验证（待驾驶员确认验收）`
+  - **已落地并接入 `CompanionOrchestrator` / `CompanionServer` 的七项能力**：
+    1. **`00` 声明式动作轨道底座与前瞻细化拆件协议（`schemas/sophie_rig_schema.json` + `tools/motion_builder.py`）**：精确对齐 WebGL2 全身骨骼、5 维表情、情绪贴片与镜头范围，实现 60Hz 贝塞尔过冲越界、防瞬移速度、眼睑防重影互斥与循环闭合校验器，并预置 `ext.part.* / ext.prop.*` 动态子关节扩展协议；
+    2. **`01 + 02` 双轨防超游认知锁 & 跨天「未完待续钩子」（`companion_core/cognition_v2.py`）**：彻底堵死 `Stage 0` 在系统提示词与主动搭话 `cue` 中泄漏软件进程名/标题的超游通路；实现剥离专有名词的异界通用见闻卡（`Concept Cards`）与问过一次即原子归档的跨天挂念钩子（`Open Threads`），支持 `bge-m3` 混合召回与离线 `0ms` FTS5 降级；
+    3. **`03` 场景默契自适应隐式作息光谱（`companion_core/rhythm_spectrum.py`）**：基于键鼠活跃占空比、领域聚类与玩家历史回话/点停止按钮反馈（EWMA），动态调节主动搭话冷却倍率与陪伴姿态，支持 `/api/rhythm/reset` 一键重置；
+    4. **`04` 工坊平行时间线 & 伙伴信箱引擎 + 双时代原味文案库（`companion_core/timeline_engine.py` + `eras/a17_novice/workshop_events.json` + `eras/a19_teacher/workshop_events.json`）**：内置初代基尔亨·贝尔（普拉芙妲/摩妮卡/奥斯卡/哈罗尔/朱利欧/柯尔涅莉雅/泰斯）与旅行大老师期（菲莉丝/莉迪&苏瑞/普拉芙妲/莉亚妮/伊尔梅莉亚）共 20 条双向共鸣事件与手账未读伙伴来信；
+    5. **`05` 实时语音输入耳朵三通道移植（`companion_core/stt/*` + `WS /ws/audio`）**：将 `Makise Kurisu` `stt` 完整迁移为纯 `aiohttp` + 标准库架构，支持 `PTT` 按住说话、免提双语 `SemanticEchoGuard` 防回声、开口秒打断 `TurnTakingController`、`companion_game` 自动暂停常驻听写及百炼/Soniox/本地 `SenseVoice` 三通道（密钥 100% 脱敏）；
+    6. **`09` 二十四节气 / 生日 / 免定位低频天气五孔插件（`plugins/season_weather/plugin.py`）**：纯数学 24 节气与生日按日首次庆贺去重锁 + 免 Key 天气 45 分钟缓存与 15 分钟 `0ms` 断网熔断，常态晴朗普通日 `0 Token` 开销。
+  - **自动化与真实宿主验证证据**：
+    - 全部 Python/JS 静态编译零报错、零未安装第三方库导入；`tests/` 下 **76 / 76 项单元与全栈集成测试全绿（`2.058s`）**；
+    - 真实 Electron 35.7.5 桌面宿主隔离端口 `18794` `--smoke-test`：`REAL_SMOKE_EXIT=0`，`win32BridgeReady: true`，`companionCoreReady: true`，`fullLayers: 58`，`chibiLayers: 16`，退出零残留（`LEFTOVER_18794_COUNT=0`）。
+
 ## 2. 当前工作区 Git 状态与下一步待命（Stage 3 / Stage 4）
 
 1. **当前 Git 基线说明**：
-   - `Stage 2` 已推送基线：`a0a6fba`（`tag: stage2-driver-accepted`）；
-   - `Stage 3.0` 双皮肤热切换、`sophie_a17_noco` `v1.5-C` 幼态精修皮肤（`?v=24`，含 `build_tmp/a17_head_v15` 7 张 `02/03` 重建母版图）及 [`Stage4_陪伴深度进化与桌面生命力升级企划案.md`](Stage4_陪伴深度进化与桌面生命力升级企划案.md) 已完成干净提交归档（`tag: stage3.0-driver-accepted`，已排除根目录空 `package-lock.json`、临时诊断拼图与本地密钥 `config/settings.toml`，`2d_portraits/ 3d_previews/` 零改动）。
+   - 远端已推送基线：`e0ae35d`（`tag: stage3.0-driver-accepted`，含 `Stage 3.0` 双皮肤热切换、`sophie_a17_noco` `v1.5-C` 幼态精修皮肤与 `Stage 4` 企划案）；
+   - 当前工作区包含 `Stage 4` 第一批七大后端模块、双时代工坊来信文案包及总装测试（待驾驶员确认后随时可归档提交，或继续对接前端 UI 面板 / 明日细化拆件与新皮肤）。
 2. **下一阶段主线 A（`Stage 3` · 多时代人设与多套换装内容批量扩充）**：
    - 按 [`项目实施蓝图.md`](项目实施蓝图.md) 与 [`2.5D立绘动态化实验总结与避坑手册.md`](2.5D立绘动态化实验总结与避坑手册.md) 第 4~8 节标准化 SOP，零改核心代码逐批扩充新内容（每套均含「等比全身 + 同款 Q 版 + 时代专属小动作/道具/语音」）：
      - **批次 3.1（推荐首做）**：《苏菲的炼金工房 2》梦境成长期人设 + **`A23` 青蓝大袖外套**（手头已有最全官方正背三视图 `2d_portraits/Sophie_2_Concept_Art.jpg`）；

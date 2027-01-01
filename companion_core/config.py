@@ -191,6 +191,15 @@ class ConfigStore:
             with self.user_path.open("rb") as fh:
                 overrides = tomllib.load(fh)
             merged = deep_merge(defaults, overrides)
+            # Auto-upgrade official built-in plugins unless user explicitly put them in `plugins.disabled`
+            def_plugins = list((defaults.get("plugins") or {}).get("enabled") or [])
+            cur_plugins = list((merged.get("plugins") or {}).get("enabled") or [])
+            disabled_plugins = set((merged.get("plugins") or {}).get("disabled") or [])
+            if def_plugins and cur_plugins:
+                for dp in def_plugins:
+                    if dp not in cur_plugins and dp not in disabled_plugins:
+                        cur_plugins.append(dp)
+                merged.setdefault("plugins", {})["enabled"] = cur_plugins
         else:
             merged = defaults
         with self._lock:
@@ -289,6 +298,13 @@ class ConfigStore:
         search_sec = raw.get("search") or {}
         plugins_sec = raw.get("plugins") or {}
         mcp_sec = raw.get("mcp") or {}
+        stt_sec = raw.get("stt") or {}
+        sw_sec = raw.get("season_weather") or {}
+        stt_bailian = stt_sec.get("bailian") or {}
+        stt_soniox = stt_sec.get("soniox") or {}
+        stt_local = stt_sec.get("local_offline") or {}
+        stt_b_key = self.resolve_secret(stt_bailian, "api_key", "api_key_env") or str(os.environ.get("DASHSCOPE_API_KEY") or "").strip()
+        stt_s_key = self.resolve_secret(stt_soniox, "api_key", "api_key_env") or str(os.environ.get("SONIOX_API_KEY") or "").strip()
 
         p_key = self.resolve_secret(primary)
         s_key = self.resolve_secret(secondary)
@@ -434,6 +450,41 @@ class ConfigStore:
             },
             "plugins": {
                 "enabled": list(plugins_sec.get("enabled") or []),
+                "disabled": list(plugins_sec.get("disabled") or []),
+            },
+            "stt": {
+                "enabled": bool(stt_sec.get("enabled", False)),
+                "mode": str(stt_sec.get("mode") or "ptt") if str(stt_sec.get("mode") or "ptt") in ("ptt", "auto") else "ptt",
+                "provider": str(stt_sec.get("provider") or "bailian"),
+                "ptt_hotkey": str(stt_sec.get("ptt_hotkey") or "Mouse4"),
+                "pause_in_companion_game": bool(stt_sec.get("pause_in_companion_game", True)),
+                "hotwords_enabled": bool(stt_sec.get("hotwords_enabled", True)),
+                "proxy_url": str(stt_sec.get("proxy_url") or ""),
+                "bailian": {
+                    "model": str(stt_bailian.get("model") or "qwen-audio-3.1-asr-flash-streaming"),
+                    "region": str(stt_bailian.get("region") or "auto"),
+                    "has_api_key": bool(stt_b_key),
+                    "api_key_masked": mask_secret(stt_b_key),
+                },
+                "soniox": {
+                    "model": str(stt_soniox.get("model") or "stt-rt-v6"),
+                    "has_api_key": bool(stt_s_key),
+                    "api_key_masked": mask_secret(stt_s_key),
+                },
+                "local_offline": {
+                    "base_url": str(stt_local.get("base_url") or "http://127.0.0.1:9890"),
+                    "endpoint": str(stt_local.get("endpoint") or "/api/v1/asr"),
+                    "model": str(stt_local.get("model") or "sensevoice-small"),
+                    "energy_threshold": float(stt_local.get("energy_threshold", 420.0)),
+                    "silence_duration_ms": int(stt_local.get("silence_duration_ms", 650)),
+                    "max_segment_sec": float(stt_local.get("max_segment_sec", 18.0)),
+                },
+            },
+            "season_weather": {
+                "enabled": bool(sw_sec.get("enabled", True)),
+                "birthday_mmdd": str(sw_sec.get("birthday_mmdd") or ""),
+                "weather_enabled": bool(sw_sec.get("weather_enabled", False)),
+                "city": str(sw_sec.get("city") or ""),
             },
             "mcp": {
                 "enabled": bool(mcp_sec.get("enabled", False)),

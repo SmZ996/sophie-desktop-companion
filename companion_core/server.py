@@ -126,11 +126,16 @@ class CompanionServer:
             "offline_clips": self.catalog.builtin_clips.get(era_id) or self.catalog.builtin_clips.get("a17_novice") or [],
             "affection": self._affection_snapshot(),
             "embedding_status": self.orchestrator.get_embedding_status(),
+            "stt_status": self.orchestrator.stt.health_status(),
+            "rhythm_spectrum": self.orchestrator.rhythm.get_spectrum_snapshot(limit=20),
             "game_companion": self.orchestrator.get_game_companion_state(),
             "plugins": list(self.orchestrator.plugin_host.loaded_plugins.values()),
             "plugin_toggles": self.orchestrator.plugin_host.list_tray_toggles(),
             "handbook": {
                 "cognitions": self.db.list_app_cognitions(limit=40),
+                "concept_cards": self.orchestrator.cognition_v2.list_concept_cards(limit=50),
+                "open_threads": self.orchestrator.cognition_v2.list_open_threads(era_id=era_id, status="open", limit=30),
+                "partner_letters": self.orchestrator.timeline.list_partner_letters(era_id=era_id, limit=30),
                 "recipes": self.db.list_recipes(),
                 "entries": self.db.list_handbook_entries(limit=60),
                 "embedding_status": self.orchestrator.get_embedding_status(),
@@ -174,6 +179,7 @@ class CompanionServer:
         app = web.Application(middlewares=[self._security_cors_middleware], client_max_size=12 * 1024 * 1024)
         app.router.add_get("/health", self.handle_health)
         app.router.add_get("/ws", self.handle_ws)
+        app.router.add_get("/ws/audio", self.handle_ws_audio)
         app.router.add_get("/api/bootstrap", self.handle_bootstrap)
         app.router.add_post("/api/settings", self.handle_save_settings)
         app.router.add_post("/api/llm/probe", self.handle_llm_probe)
@@ -184,6 +190,10 @@ class CompanionServer:
         app.router.add_get("/api/handbook", self.handle_get_handbook)
         app.router.add_post("/api/handbook/pin", self.handle_pin_handbook)
         app.router.add_post("/api/handbook/app-note", self.handle_save_app_note)
+        app.router.add_post("/api/handbook/concept-card", self.handle_manage_concept_card)
+        app.router.add_post("/api/handbook/open-thread/resolve", self.handle_resolve_open_thread)
+        app.router.add_post("/api/handbook/letter/read", self.handle_mark_letter_read)
+        app.router.add_post("/api/rhythm/reset", self.handle_reset_rhythm)
         app.router.add_delete("/api/handbook/entry/{entry_id}", self.handle_delete_handbook_entry)
         app.router.add_post("/api/plugins/toggle", self.handle_plugin_toggle)
         app.on_startup.append(self._on_startup)
@@ -219,6 +229,7 @@ class CompanionServer:
                 "active_skin": self.orchestrator.active_skin_id(),
                 "affection": self._affection_snapshot()["score"],
                 "embedding": self.orchestrator.get_embedding_status(),
+                "stt": self.orchestrator.stt.health_status(),
                 "plugins_active": len(
                     [p for p in self.orchestrator.plugin_host.loaded_plugins.values() if p.get("status") == "active"]
                 ),
@@ -433,6 +444,54 @@ class CompanionServer:
                 if str(srin.get("tavily_api_key") or "").strip():
                     srsec["tavily_api_key"] = str(srin["tavily_api_key"]).strip()
 
+            if isinstance(body.get("stt"), dict):
+                sttin = body["stt"]
+                sttsec = cur.setdefault("stt", {})
+                if "enabled" in sttin:
+                    sttsec["enabled"] = bool(sttin["enabled"])
+                if sttin.get("mode") in ("ptt", "auto"):
+                    sttsec["mode"] = sttin["mode"]
+                if sttin.get("provider") in ("bailian", "soniox", "local_offline", "disabled"):
+                    sttsec["provider"] = sttin["provider"]
+                if "ptt_hotkey" in sttin:
+                    sttsec["ptt_hotkey"] = str(sttin["ptt_hotkey"] or "Mouse4").strip()
+                if "pause_in_companion_game" in sttin:
+                    sttsec["pause_in_companion_game"] = bool(sttin["pause_in_companion_game"])
+                if "hotwords_enabled" in sttin:
+                    sttsec["hotwords_enabled"] = bool(sttin["hotwords_enabled"])
+                if "proxy_url" in sttin:
+                    sttsec["proxy_url"] = str(sttin["proxy_url"] or "").strip()
+                for sp_name in ("bailian", "soniox"):
+                    if isinstance(sttin.get(sp_name), dict):
+                        spin = sttin[sp_name]
+                        spsec = sttsec.setdefault(sp_name, {})
+                        if "model" in spin and str(spin["model"]).strip():
+                            spsec["model"] = str(spin["model"]).strip()
+                        if sp_name == "bailian" and "region" in spin:
+                            spsec["region"] = str(spin["region"] or "auto").strip()
+                        if spin.get("clear_api_key"):
+                            spsec["api_key"] = ""
+                        elif str(spin.get("api_key") or "").strip():
+                            spsec["api_key"] = str(spin["api_key"]).strip()
+                if isinstance(sttin.get("local_offline"), dict):
+                    loin = sttin["local_offline"]
+                    losec = sttsec.setdefault("local_offline", {})
+                    for k_str in ("base_url", "endpoint", "model"):
+                        if k_str in loin and str(loin[k_str]).strip():
+                            losec[k_str] = str(loin[k_str]).strip()
+
+            if isinstance(body.get("season_weather"), dict):
+                swin = body["season_weather"]
+                swsec = cur.setdefault("season_weather", {})
+                if "enabled" in swin:
+                    swsec["enabled"] = bool(swin["enabled"])
+                if "birthday_mmdd" in swin:
+                    swsec["birthday_mmdd"] = str(swin["birthday_mmdd"] or "").strip()
+                if "weather_enabled" in swin:
+                    swsec["weather_enabled"] = bool(swin["weather_enabled"])
+                if "city" in swin:
+                    swsec["city"] = str(swin["city"] or "").strip()
+
             if isinstance(body.get("mcp"), dict):
                 mcpin = body["mcp"]
                 mcpsec = cur.setdefault("mcp", {})
@@ -445,6 +504,8 @@ class CompanionServer:
         if isinstance(body.get("embedding"), dict):
             self.orchestrator.embedder.on_config_updated()
             self.orchestrator._spawn_bg(self.orchestrator.warmup_embedding_and_backfill())
+        if isinstance(body.get("stt"), dict):
+            await self.orchestrator.stt.reload_from_config()
         if isinstance(body.get("mcp"), dict):
             await self.orchestrator.plugin_host.mcp_bridge.close()
             self.orchestrator.plugin_host.load_all()
@@ -593,10 +654,15 @@ class CompanionServer:
         return web.json_response({"ok": True, "affection": snap})
 
     async def handle_get_handbook(self, _req: web.Request) -> web.Response:
+        era_id = self.orchestrator.active_era_id()
         return web.json_response(
             {
                 "ok": True,
                 "cognitions": self.db.list_app_cognitions(limit=50),
+                "concept_cards": self.orchestrator.cognition_v2.list_concept_cards(limit=50),
+                "open_threads": self.orchestrator.cognition_v2.list_open_threads(era_id=era_id, status="open", limit=30),
+                "partner_letters": self.orchestrator.timeline.list_partner_letters(era_id=era_id, limit=30),
+                "rhythm_spectrum": self.orchestrator.rhythm.get_spectrum_snapshot(limit=20),
                 "recipes": self.db.list_recipes(),
                 "entries": self.db.list_handbook_entries(limit=80),
                 "affection": self._affection_snapshot(),
@@ -627,6 +693,10 @@ class CompanionServer:
         if not pkey:
             return web.json_response({"ok": False, "error": "缺少应用名称"}, status=400)
         cog = self.db.save_sophie_app_note(pkey, note, era_id=self.orchestrator.active_era_id())
+        if note:
+            self.orchestrator.cognition_v2.reveal_app_true_name(
+                pkey, player_taught_alias=str(body.get("taught_alias") or "").strip()[:48]
+            )
         if cog.get("note_entry_id") and note:
             self.orchestrator.schedule_entry_embedding(
                 int(cog["note_entry_id"]),
@@ -644,6 +714,80 @@ class CompanionServer:
                 await self.orchestrator.broadcast_ui_event("handbook.recipe_unlocked", recipe)
         await self.orchestrator.broadcast_ui_event("handbook.cognition_updated", cog)
         return web.json_response({"ok": True, "cognition": cog, "recipe": recipe})
+
+    async def handle_manage_concept_card(self, req: web.Request) -> web.Response:
+        body = await req.json()
+        action = str(body.get("action") or "update").strip().lower()
+        if action == "delete":
+            cid = int(body.get("id") or 0)
+            ok = self.orchestrator.cognition_v2.delete_concept_card(cid)
+            return web.json_response({"ok": ok, "id": cid})
+        if action == "reveal_app":
+            pkey = str(body.get("process_key") or "").strip()
+            alias = str(body.get("player_taught_alias") or "").strip()
+            lock = self.orchestrator.cognition_v2.reveal_app_true_name(pkey, player_taught_alias=alias)
+            return web.json_response({"ok": bool(lock), "identity_lock": lock})
+        cid = int(body.get("id") or 0)
+        updated = self.orchestrator.cognition_v2.update_concept_card(
+            cid,
+            title=body.get("title"),
+            phenomenon_pattern=body.get("phenomenon_pattern"),
+            sophie_analogy=body.get("sophie_analogy"),
+        )
+        return web.json_response({"ok": updated is not None, "concept_card": updated})
+
+    async def handle_resolve_open_thread(self, req: web.Request) -> web.Response:
+        body = await req.json()
+        tid = int(body.get("id") or 0)
+        ok = self.orchestrator.cognition_v2.resolve_open_thread(tid)
+        return web.json_response({"ok": ok, "id": tid})
+
+    async def handle_mark_letter_read(self, req: web.Request) -> web.Response:
+        body = await req.json()
+        hid = int(body.get("history_id") or body.get("id") or 0)
+        ok = self.orchestrator.timeline.mark_letter_read(hid)
+        return web.json_response({"ok": ok, "history_id": hid})
+
+    async def handle_reset_rhythm(self, req: web.Request) -> web.Response:
+        try:
+            body = await req.json()
+        except Exception:
+            body = {}
+        proc = str((body or {}).get("process_key") or "").strip() or None
+        cleared = self.orchestrator.rhythm.reset_spectrum(proc)
+        return web.json_response(
+            {
+                "ok": True,
+                "cleared": cleared,
+                "rhythm_spectrum": self.orchestrator.rhythm.get_spectrum_snapshot(limit=20),
+            }
+        )
+
+    async def handle_ws_audio(self, req: web.Request) -> web.WebSocketResponse:
+        """Dedicated realtime STT `/ws/audio` endpoint (16kHz s16le PCM binary + JSON control frames)."""
+        ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=4 * 1024 * 1024)
+        await ws.prepare(req)
+        self.orchestrator.stt.register_client(ws)
+        try:
+            await ws.send_json(
+                {
+                    "type": "stt.status",
+                    **self.orchestrator.stt.health_status(),
+                }
+            )
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY:
+                    await self.orchestrator.stt.handle_pcm_frame(bytes(msg.data))
+                elif msg.type == WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                    except Exception:
+                        continue
+                    if isinstance(data, dict):
+                        await self.orchestrator.stt.handle_control_frame(data)
+        finally:
+            self.orchestrator.stt.unregister_client(ws)
+        return ws
 
     async def handle_delete_handbook_entry(self, req: web.Request) -> web.Response:
         eid = int(req.match_info.get("entry_id") or 0)
@@ -725,6 +869,9 @@ class CompanionServer:
 
         elif mtype == "user.touch":
             self.orchestrator.register_user_activity()
+            fg_pkey = str(self.orchestrator.current_foreground_app.get("process_key") or "").strip()
+            if fg_pkey:
+                self.orchestrator.rhythm.record_feedback(fg_pkey, "touch_interaction")
             zone = str(payload.get("zone") or "body")
             form = str(payload.get("form") or "full")
             pose = str(payload.get("pose") or "idle")
