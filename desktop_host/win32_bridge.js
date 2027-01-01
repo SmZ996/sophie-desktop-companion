@@ -24,6 +24,7 @@ class Win32Bridge {
     this.pendingWindowsReqs = new Map();
     this.pendingHwnd = 0;
     this.pendingIgnore = null;
+    this.pendingPttHotkey = null;
 
     if (process.platform !== "win32") return;
 
@@ -104,7 +105,20 @@ class Win32Bridge {
       if (this.pendingIgnore !== null) {
         this._send({ cmd: "set_ignore", ignore: this.pendingIgnore });
       }
+      if (this.pendingPttHotkey !== null) {
+        this._send({ cmd: "set_ptt_hotkey", hotkey: this.pendingPttHotkey });
+      }
       if (this.callbacks.onReady) this.callbacks.onReady(msg.pid || 0);
+      return;
+    }
+
+    if (msg.type === "ptt") {
+      if (this.callbacks.onPttState) {
+        this.callbacks.onPttState({
+          pressed: Boolean(msg.pressed),
+          hotkey: String(msg.hotkey || ""),
+        });
+      }
       return;
     }
 
@@ -201,6 +215,14 @@ class Win32Bridge {
     const clean = Number(hwndNum) || 0;
     if (this.isReady()) {
       this._send({ cmd: "track_perch", hwnd: clean });
+    }
+  }
+
+  setPttHotkey(hotkeySpec) {
+    const clean = String(hotkeySpec || "").trim();
+    this.pendingPttHotkey = clean;
+    if (this.isReady()) {
+      this._send({ cmd: "set_ptt_hotkey", hotkey: clean });
     }
   }
 

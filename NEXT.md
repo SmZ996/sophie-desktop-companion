@@ -61,8 +61,26 @@
     5. **`05` 实时语音输入耳朵三通道移植（`companion_core/stt/*` + `WS /ws/audio`）**：将 `Makise Kurisu` `stt` 完整迁移为纯 `aiohttp` + 标准库架构，支持 `PTT` 按住说话、免提双语 `SemanticEchoGuard` 防回声、开口秒打断 `TurnTakingController`、`companion_game` 自动暂停常驻听写及百炼/Soniox/本地 `SenseVoice` 三通道（密钥 100% 脱敏）；
     6. **`09` 二十四节气 / 生日 / 免定位低频天气五孔插件（`plugins/season_weather/plugin.py`）**：纯数学 24 节气与生日按日首次庆贺去重锁 + 免 Key 天气 45 分钟缓存与 15 分钟 `0ms` 断网熔断，常态晴朗普通日 `0 Token` 开销。
   - **自动化与真实宿主验证证据**：
-    - 全部 Python/JS 静态编译零报错、零未安装第三方库导入；`tests/` 下 **76 / 76 项单元与全栈集成测试全绿（`2.058s`）**；
+    - 全部 Python/JS 静态编译零报错、零未安装第三方库导入；`tests/` 下 **76 / 76 项单元与全栈集成测试全绿（`2.162s`）**；
     - 真实 Electron 35.7.5 桌面宿主隔离端口 `18794` `--smoke-test`：`REAL_SMOKE_EXIT=0`，`win32BridgeReady: true`，`companionCoreReady: true`，`fullLayers: 58`，`chibiLayers: 16`，退出零残留（`LEFTOVER_18794_COUNT=0`）。
+
+- **Stage 4 第二批 · 前端实时语音对讲桥 + WebGL2 声明式动作轨道/昼夜护眼着色器 + 手账三合一与共鸣设置扩展总装（`?v=25`）**：`已完成总装接线与实机宿主冒烟验证（待驾驶员实机试玩验收）`
+  - **已落地并完成总装的四项前台/宿主能力**：
+    1. **前端实时语音采集与全双工对讲桥（`web_25d/stt_audio_client.js` + `desktop_host/win32_helper.py` + `desktop_host/win32_bridge.js` + `desktop_host/main.js` + `desktop_host/preload.js`）**：
+       - `index.html` CSP 放行 `script-src 'self' blob:; worker-src 'self' blob:;`，支持 Chromium AEC3 原生独立音频线程 `AudioWorklet`（48k/44.1kHz 盒式抗混叠降采样至 16kHz 3200B `s16le` PCM 帧）及 `ScriptProcessorNode` 兜底；
+       - `win32_helper.py` 接入 125Hz 无焦点 `GetAsyncKeyState` 全局 `Mouse4 / Mouse5 / 键盘组合键` 按住/松开透传（严禁 F8/F9 冲突），全屏打游戏不切焦点即可按侧键对讲；
+       - `companion_ui.js` 接入 WebAudio `GainNode` 平滑降音（`duck` / `unduck`）与秒打断（`abort` / `hard_stop`），并向 `/ws/audio` 实时同步 `active_utterance_id` 与已播报 `spoken_utterance_ids`，打通双语回声门控与截断记忆归档；
+    2. **WebGL2 声明式 `.motion.json` 动作轨道播放器、无声自主待机小剧场 & 预乘安全昼夜护眼着色器（`web_25d/motion_player.js` + `web_25d/assets/motions/*.motion.json` + `web_25d/sophie25d.js` + `web_25d/sophie_chibi.js`）**：
+       - 全身与 Q 版片元着色器新增预乘 Alpha 安全钳位（`clamp(texel.rgb * uAmbientTint, 0.0, texel.a)`）的 24 小时昼夜护眼着色与夜间炼金烧瓶/法杖呼吸微光（`uPropEmissiveGlow`），彻底杜绝透明窗白边光晕；
+       - 导出并 60Hz 校验 5 套内置 `.motion.json` 剧本（翻书灵光一闪/深夜打盹点头/凑近扩瞳盯你/晃鼠标惊吓/轻快哼歌摇摆），接入 `fxCanvas` 情绪符号（`♪ / !? / zzz / 💡`）、全桌面鼠标靠近/快晃逗猫感应及沙盒一键试播；
+    3. **手账三合一新面板 & 共鸣设置 Stage 4 扩展组件（`web_25d/stage4_panels.js` + `web_25d/stage4_panels.css` + `web_25d/companion_ui.js`）**：
+       - 手账页顶置「伙伴来信（未读红点与火漆拆信已读）」「未完待续挂念（一键结案）」「异界通用见闻卡（编辑/删除/亲口教真名）」三卡；
+       - 设置页新增「🎤 实时语音听写与 PTT 录制」「🕰 场景默契作息光谱查看与一键重置」「🌤 节气生日天气 & 昼夜护眼着色」折叠卡，密钥 100% 零脱敏回写保护、未保存脏状态防丢联动与切换通道保持折叠卡展开。
+  - **自动化与真实宿主验证证据（`?v=25`）**：
+    - `node --check` 全部 12 个宿主/前端/单测 JS 文件零语法错误；`node --test tests_js/test_stage4_*.js` **33 / 33 项前端单测全绿（`210ms`）**；
+    - 5 套导出 `.motion.json` 经 `tools/motion_builder.py --validate` **5 / 5 项 60Hz 校验 `errors=0, warnings=0`**；
+    - `tests/` 下 **76 / 76 项 Python 后端单元与集成测试全绿（`2.162s`）**；
+    - 真实 **Electron 35 `--smoke-test`**：`exit code 0`，`ok: true`，`win32BridgeReady: true`，`companionCoreReady: true`，`bodyBg: "rgba(0, 0, 0, 0)"`，`fullLayers: 58`，`chibiLayers: 16`，`companionUiReady: true`，`stage4Ready: true`，`cornerClickThroughIgnore: true`，双形态点击穿透与命中测试全绿。
 
 ## 2. 当前工作区 Git 状态与下一步待命（Stage 3 / Stage 4）
 

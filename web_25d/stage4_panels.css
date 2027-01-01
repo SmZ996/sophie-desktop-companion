@@ -1,0 +1,587 @@
+/* ==========================================================================
+   Stage 4 Panels — Handbook 3-in-1 Parchment Cards & Settings Fold Cards
+   Aligned with Sophie Desktop Companion UX & readability guidelines (>=13.5px)
+   ========================================================================== */
+
+:root {
+  --s4-parchment-bg: rgba(255, 250, 240, 0.92);
+  --s4-parchment-border: #d5ae6e;
+  --s4-parchment-text: #322520;
+  --s4-parchment-muted: #6d584d;
+  --s4-burgundy: #8f3548;
+  --s4-burgundy-soft: rgba(143, 53, 72, 0.12);
+  --s4-gold: #e6b96a;
+  --s4-gold-ring: rgba(235, 190, 108, 0.85);
+  --s4-workshop-bg: rgba(26, 22, 20, 0.78);
+  --s4-workshop-card: rgba(38, 32, 29, 0.86);
+  --s4-workshop-border: rgba(213, 174, 110, 0.36);
+  --s4-workshop-text: #f7efe2;
+  --s4-workshop-muted: #c9b9a6;
+}
+
+/* Shared warm-gold focus-visible ring */
+.s4-handbook-root button:focus-visible,
+.s4-handbook-root input:focus-visible,
+.s4-handbook-root textarea:focus-visible,
+.s4-handbook-root select:focus-visible,
+.s4-settings-root button:focus-visible,
+.s4-settings-root input:focus-visible,
+.s4-settings-root select:focus-visible,
+.s4-settings-root summary:focus-visible {
+  outline: 2px solid var(--s4-gold-ring);
+  outline-offset: 2px;
+}
+
+/* Unread red-dot badge for Handbook tab / pill */
+.s4-unread-dot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--s4-burgundy);
+  color: #fffaf2;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.s4-unread-dot-badge[hidden] {
+  display: none;
+}
+
+/* ==========================================================================
+   1. Parchment Handbook 3-in-1 Section
+   ========================================================================== */
+
+.s4-handbook-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+  color: var(--s4-parchment-text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.s4-parchment-card {
+  background: var(--s4-parchment-bg);
+  border: 1.5px solid var(--s4-parchment-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 4px 14px rgba(50, 37, 32, 0.08);
+}
+
+.s4-parchment-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed rgba(213, 174, 110, 0.65);
+}
+
+.s4-parchment-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--s4-parchment-text);
+}
+
+.s4-parchment-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.s4-badge-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(213, 174, 110, 0.22);
+  color: var(--s4-parchment-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.s4-badge-unread {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--s4-burgundy);
+  color: #fffaf2;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.s4-empty-hint {
+  margin: 4px 0;
+  font-size: 13.5px;
+  color: var(--s4-parchment-muted);
+}
+
+.s4-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Partner Letters */
+.s4-letter-item {
+  border: 1px solid rgba(213, 174, 110, 0.7);
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.85);
+  overflow: hidden;
+  transition: border-color 140ms ease;
+}
+
+.s4-letter-item.is-unread {
+  border-color: var(--s4-burgundy);
+  box-shadow: 0 2px 8px rgba(143, 53, 72, 0.12);
+}
+
+.s4-letter-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--s4-parchment-text);
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.s4-letter-head:hover {
+  background: rgba(213, 174, 110, 0.12);
+}
+
+.s4-letter-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s4-wax-sender {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--s4-burgundy);
+  color: #fff8ef;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.s4-letter-title {
+  font-weight: 600;
+  color: var(--s4-parchment-text);
+}
+
+.s4-letter-time {
+  font-size: 12px;
+  color: var(--s4-parchment-muted);
+  white-space: nowrap;
+}
+
+.s4-letter-body {
+  display: none;
+  padding: 10px 14px 12px;
+  border-top: 1px dashed rgba(213, 174, 110, 0.55);
+  background: rgba(255, 248, 234, 0.72);
+  font-size: 14px;
+  color: var(--s4-parchment-text);
+  white-space: pre-wrap;
+}
+
+.s4-letter-item.is-open .s4-letter-body {
+  display: block;
+}
+
+/* Open Threads */
+.s4-thread-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(213, 174, 110, 0.65);
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.85);
+}
+
+.s4-thread-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.s4-thread-summary {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--s4-parchment-text);
+}
+
+.s4-thread-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--s4-parchment-muted);
+}
+
+.s4-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(213, 174, 110, 0.24);
+  color: var(--s4-parchment-text);
+  font-size: 12px;
+}
+
+/* Concept Cards */
+.s4-concept-item {
+  padding: 11px 13px;
+  border: 1px solid rgba(213, 174, 110, 0.7);
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.88);
+}
+
+.s4-concept-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.s4-concept-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--s4-parchment-text);
+}
+
+.s4-concept-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.s4-concept-field {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  color: var(--s4-parchment-text);
+}
+
+.s4-concept-label {
+  font-weight: 600;
+  color: var(--s4-parchment-muted);
+}
+
+.s4-concept-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.s4-parchment-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--s4-parchment-border);
+  border-radius: 8px;
+  background: #fffdf8;
+  color: var(--s4-parchment-text);
+  font-size: 13.5px;
+}
+
+.s4-btn-parchment {
+  padding: 5px 10px;
+  border: 1px solid var(--s4-parchment-border);
+  border-radius: 8px;
+  background: #fff7e6;
+  color: var(--s4-parchment-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.s4-btn-parchment:hover {
+  background: #fceccf;
+}
+
+.s4-btn-parchment.is-danger {
+  border-color: rgba(143, 53, 72, 0.45);
+  color: var(--s4-burgundy);
+  background: var(--s4-burgundy-soft);
+}
+
+.s4-reveal-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(213, 174, 110, 0.7);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.s4-reveal-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s4-reveal-row .s4-parchment-input {
+  flex: 1;
+  min-width: 140px;
+}
+
+/* ==========================================================================
+   2. Dark Frosted Workshop Settings Fold Cards
+   ========================================================================== */
+
+.s4-settings-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  margin-bottom: 14px;
+  color: var(--s4-workshop-text);
+  font-size: 14px;
+}
+
+.s4-settings-root .settings-fold-card {
+  background: var(--s4-workshop-card);
+  border: 1px solid var(--s4-workshop-border);
+  border-radius: 12px;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+}
+
+.s4-settings-root .settings-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--s4-workshop-text);
+}
+
+.s4-settings-root .settings-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.s4-summary-badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(230, 185, 106, 0.16);
+  border: 1px solid rgba(230, 185, 106, 0.4);
+  color: var(--s4-gold);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.s4-fold-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgba(213, 174, 110, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.s4-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.s4-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.s4-label {
+  font-size: 13.5px;
+  color: var(--s4-workshop-text);
+}
+
+.s4-hint {
+  font-size: 12.5px;
+  color: var(--s4-workshop-muted);
+}
+
+.s4-error-text {
+  font-size: 12.5px;
+  color: #ff9aa8;
+}
+
+.s4-input,
+.s4-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(213, 174, 110, 0.35);
+  background: rgba(18, 15, 14, 0.72);
+  color: var(--s4-workshop-text);
+  font-size: 13.5px;
+}
+
+.s4-pill-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s4-pill-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(213, 174, 110, 0.38);
+  background: rgba(18, 15, 14, 0.55);
+  color: var(--s4-workshop-text);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.s4-btn-dark {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(230, 185, 106, 0.45);
+  background: rgba(230, 185, 106, 0.14);
+  color: var(--s4-gold);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.s4-btn-dark:hover {
+  background: rgba(230, 185, 106, 0.24);
+}
+
+.s4-btn-dark.is-recording {
+  border-color: #ff9aa8;
+  background: rgba(143, 53, 72, 0.35);
+  color: #fff5f6;
+}
+
+.s4-key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.s4-key-row .s4-input {
+  flex: 1;
+}
+
+.s4-subform {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(18, 15, 14, 0.45);
+  border: 1px solid rgba(213, 174, 110, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* Rhythm Spectrum */
+.s4-rhythm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.s4-rhythm-item {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(18, 15, 14, 0.55);
+  border: 1px solid rgba(213, 174, 110, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.s4-rhythm-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.s4-rhythm-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.s4-rhythm-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d5ae6e, #f2cf84);
+}
+
+/* ==========================================================================
+   3. Floating Chat Mic Button & Night Eye-Care Warm Parchment Bubble
+   ========================================================================== */
+
+.sophie-stt-mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 248, 236, 0.09);
+  border: 1px solid rgba(226, 198, 146, 0.24);
+  color: #fff6e5;
+  cursor: pointer;
+  font-size: 16px;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.sophie-stt-mic-btn:hover:not(:disabled) {
+  background: rgba(255, 248, 236, 0.18);
+  border-color: rgba(235, 190, 108, 0.55);
+}
+
+.sophie-stt-mic-btn.is-listening {
+  background: rgba(143, 53, 72, 0.48);
+  border-color: #f0c36d;
+  box-shadow: 0 0 10px rgba(240, 195, 109, 0.45);
+}
+
+body[data-night-theme="1"] .speech-bubble {
+  background: rgba(244, 236, 222, 0.96);
+  color: #2d211c;
+  border-color: #c59e5f;
+}

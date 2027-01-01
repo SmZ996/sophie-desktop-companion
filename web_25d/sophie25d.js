@@ -56,6 +56,8 @@
   uniform vec2 uCheekRight;
   uniform vec2 uHeadShift;
   uniform float uTeleportFlash;
+  uniform vec3 uAmbientTint;
+  uniform float uPropEmissiveGlow;
   uniform int uWireframe;
 
   out vec4 fragColor;
@@ -97,6 +99,13 @@
     if (uTeleportFlash > 0.001 && texel.a > 0.01) {
       vec3 alchemyGlow = vec3(1.0, 0.91, 0.62) * texel.a;
       texel.rgb = mix(texel.rgb, alchemyGlow, clamp(uTeleportFlash, 0.0, 0.92));
+    }
+
+    // Premultiplied-alpha-safe Day/Night ambient tint & nighttime prop emissive breathing glow
+    texel.rgb = clamp(texel.rgb * uAmbientTint, vec3(0.0), vec3(texel.a));
+    if (uPropEmissiveGlow > 0.001 && texel.a > 0.01) {
+      vec3 propGlow = vec3(1.0, 0.90, 0.62) * texel.a;
+      texel.rgb = clamp(texel.rgb + propGlow * (uPropEmissiveGlow * 0.24), vec3(0.0), vec3(texel.a));
     }
 
     fragColor = texel * (uOpacity * maskAlpha);
@@ -415,7 +424,19 @@
       this.morphOpacity = 1.0;
       this.morphScale = [1.0, 1.0];
       this.morphFlash = 0.0;
+      this.onPreUpdateTick = null;
       this.onFrameTick = null;
+
+      // Stage 4 Declarative Motion Track & Day/Night Ambient Shader State
+      this.ambientTint = [1.0, 1.0, 1.0];
+      this.propEmissiveGlow = 0.0;
+      this.motionTrackOffsets = null;
+      this.motionTrackRollOffset = 0.0;
+      this.motionCameraTransform = null;
+      this.motionExpOverrides = null;
+      this.activeSymbolDecals = null;
+      this.externalSymbolDecals = null;
+      this.externalSymbolAnchor = null;
 
       this._initShaders();
     }
@@ -465,6 +486,8 @@
         uCheekRight: gl.getUniformLocation(prog, "uCheekRight"),
         uHeadShift: gl.getUniformLocation(prog, "uHeadShift"),
         uTeleportFlash: gl.getUniformLocation(prog, "uTeleportFlash"),
+        uAmbientTint: gl.getUniformLocation(prog, "uAmbientTint"),
+        uPropEmissiveGlow: gl.getUniformLocation(prog, "uPropEmissiveGlow"),
         uWireframe: gl.getUniformLocation(prog, "uWireframe"),
       };
     }
@@ -1287,7 +1310,13 @@
         this._spawnFlaskBubbles(1);
       }
 
-      const hasActiveFx = this.fxRings.length > 0 || this.fxParticles.length > 0;
+      const fullDecals = this.morphOpacity > 0.25 ? this.activeSymbolDecals : null;
+      const extDecals = this.externalSymbolDecals;
+      const hasSymbolDecals = Boolean(
+        (fullDecals && Object.values(fullDecals).some((v) => Number(v) > 0.02)) ||
+        (extDecals && Object.values(extDecals).some((v) => Number(v) > 0.02))
+      );
+      const hasActiveFx = this.fxRings.length > 0 || this.fxParticles.length > 0 || hasSymbolDecals;
       if (!hasActiveFx) {
         if (this._fxVisible) {
           this.fxCtx.clearRect(0, 0, this.fxCanvas.width, this.fxCanvas.height);
@@ -1419,6 +1448,27 @@
         }
         ctx.restore();
       }
+
+      if (
+        hasSymbolDecals &&
+        typeof window !== "undefined" &&
+        window.SophieMotionSystem &&
+        typeof window.SophieMotionSystem.renderSymbolDecals === "function"
+      ) {
+        const fxScale = this._fxDprScale || 1;
+        if (fullDecals && Object.values(fullDecals).some((v) => Number(v) > 0.02)) {
+          const [hx, hy] = this.worldToScreen(864 + (this._lastHeadShiftX || 0), 215 + (this._lastHeadShiftY || 0));
+          window.SophieMotionSystem.renderSymbolDecals(ctx, fullDecals, hx * fxScale, hy * fxScale, this.time);
+        } else if (extDecals && this.externalSymbolAnchor) {
+          window.SophieMotionSystem.renderSymbolDecals(
+            ctx,
+            extDecals,
+            this.externalSymbolAnchor[0],
+            this.externalSymbolAnchor[1],
+            this.time
+          );
+        }
+      }
     }
 
     _playAlchemyChime(kind) {
@@ -1465,6 +1515,9 @@
       const safeDt = Math.min(dt, 0.05) * this.timeScale;
       this.time += safeDt;
       const t = this.time;
+      if (this.onPreUpdateTick) {
+        this.onPreUpdateTick(safeDt);
+      }
 
       // 0. Low-Frequency Autonomous Desktop Roaming (default 10 min screen move + gentle in-place posture variety)
       if (this.fullFormActive && this.autoRoam && !this.teleportState && !this.isDemoSpeaking) {
@@ -1696,6 +1749,18 @@
         }
       }
 
+      // Layer Stage 4 Declarative MotionTrackPlayer offsets & zoom smoothly onto kinematic targets
+      if (this.motionTrackOffsets) {
+        motionYaw += this.motionTrackOffsets.headYaw || 0;
+        motionPitch += this.motionTrackOffsets.headPitch || 0;
+        motionRoll += this.motionTrackOffsets.headRoll || 0;
+        motionHipX += this.motionTrackOffsets.hipShiftX || 0;
+        motionLiftY += this.motionTrackOffsets.bodyLiftY || 0;
+      }
+      if (this.motionCameraTransform && typeof this.motionCameraTransform.zoomMul === "number") {
+        targetZoomMul *= this.motionCameraTransform.zoomMul;
+      }
+
       // Smooth dynamic zoom (lean-in effect)
       const prevZoom = this.dynamicZoomMul;
       this.dynamicZoomMul = lerp(this.dynamicZoomMul, targetZoomMul, 1 - Math.exp(-safeDt * 8.5));
@@ -1711,6 +1776,34 @@
       }
       for (const mk of ["closed", "cat", "o", "pout"]) {
         this.mouthWeights[mk] = lerp(this.mouthWeights[mk], targetPreset.mouth === mk ? 1 : 0, expLerp);
+      }
+      if (this.motionExpOverrides && this.motionExpOverrides.weight > 0.001) {
+        const ovW = clamp(this.motionExpOverrides.weight, 0, 1);
+        const ovCh = this.motionExpOverrides.channels || {};
+        for (const ck of Object.keys(ovCh)) {
+          if (ck === "blinkOverride") continue;
+          if (typeof this.expState[ck] === "number") {
+            this.expState[ck] = lerp(this.expState[ck], ovCh[ck], ovW);
+          }
+        }
+        const ovDec = this.motionExpOverrides.decals || {};
+        for (const dk of Object.keys(ovDec)) {
+          if (typeof this.expState[dk] === "number") {
+            this.expState[dk] = lerp(this.expState[dk], ovDec[dk], ovW);
+          }
+        }
+        if (
+          this.motionExpOverrides.mouthShape &&
+          ["closed", "cat", "o", "pout"].includes(this.motionExpOverrides.mouthShape)
+        ) {
+          for (const mk of ["closed", "cat", "o", "pout"]) {
+            this.mouthWeights[mk] = lerp(
+              this.mouthWeights[mk],
+              this.motionExpOverrides.mouthShape === mk ? 1 : 0,
+              ovW
+            );
+          }
+        }
       }
 
       // Natural Blink State Machine
@@ -1732,6 +1825,17 @@
         if (this.blinkTimer <= 0) this.blinkPhase = 0;
       } else {
         this.blinkValue = 0;
+      }
+      if (
+        this.motionExpOverrides &&
+        this.motionExpOverrides.weight > 0.001 &&
+        this.motionExpOverrides.channels &&
+        typeof this.motionExpOverrides.channels.blinkOverride === "number"
+      ) {
+        this.blinkValue = Math.max(
+          this.blinkValue,
+          clamp(this.motionExpOverrides.channels.blinkOverride * this.motionExpOverrides.weight, 0, 1)
+        );
       }
 
       // 3. Fixed 120Hz Physics Sub-Stepping
@@ -2505,8 +2609,23 @@
       gl.useProgram(this.program);
       gl.uniform2f(this.uniforms.uCanvasSize, this.canvas.width, this.canvas.height);
       gl.uniform2f(this.uniforms.uWorldCenter, this.worldW * 0.5, this.worldH * 0.5);
-      gl.uniform2f(this.uniforms.uViewOffset, this.viewOffset[0], this.viewOffset[1]);
+      const camDpr = this._fxDprScale ? 1 / this._fxDprScale : 1;
+      const camOffX =
+        this.motionCameraTransform && typeof this.motionCameraTransform.offsetX === "number"
+          ? this.motionCameraTransform.offsetX * camDpr
+          : 0;
+      const camOffY =
+        this.motionCameraTransform && typeof this.motionCameraTransform.offsetY === "number"
+          ? this.motionCameraTransform.offsetY * camDpr
+          : 0;
+      gl.uniform2f(this.uniforms.uViewOffset, this.viewOffset[0] + camOffX, this.viewOffset[1] + camOffY);
       gl.uniform1f(this.uniforms.uViewScale, this.viewScale);
+      gl.uniform3f(
+        this.uniforms.uAmbientTint,
+        this.ambientTint[0],
+        this.ambientTint[1],
+        this.ambientTint[2]
+      );
       gl.uniform2f(
         this.uniforms.uBlinkScale,
         this.blinkScale[0] * this.morphScale[0],
@@ -2655,11 +2774,13 @@
         }
         if (opacity <= 0.004) continue;
 
+        const isEmissiveProp = id === "prop_alchemy_flask" || id === "prop_alchemy_staff";
         gl.bindTexture(gl.TEXTURE_2D, lay.tex);
         gl.uniform1f(this.uniforms.uOpacity, opacity);
         gl.uniform1i(this.uniforms.uUseEyeClip, useEyeClip);
         gl.uniform1f(this.uniforms.uEyeClipSquash, eyeSquash);
         gl.uniform1f(this.uniforms.uBlushBoost, blush);
+        gl.uniform1f(this.uniforms.uPropEmissiveGlow, isEmissiveProp ? this.propEmissiveGlow : 0.0);
         gl.uniform1i(this.uniforms.uWireframe, 0);
 
         gl.bindVertexArray(lay.vao);

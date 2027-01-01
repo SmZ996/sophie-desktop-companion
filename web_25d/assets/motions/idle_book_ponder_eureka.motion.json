@@ -1,0 +1,171 @@
+{
+  "motion_id": "idle_book_ponder_eureka",
+  "version": "1.0",
+  "target_form": "full",
+  "duration": 5,
+  "loop": false,
+  "priority": "idle",
+  "blend_in": 0.35,
+  "blend_out": 0.45,
+  "lipsync_override_mouth": true,
+  "optional_ext_channels": [],
+  "tracks": {
+    "posture": [
+      {
+        "t": 0,
+        "v": "book"
+      },
+      {
+        "t": 5,
+        "v": "book"
+      }
+    ],
+    "headPitch": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.8,
+        "v": 0.45,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.9,
+        "v": 0.42,
+        "ease": "easeOut"
+      },
+      {
+        "t": 3.4,
+        "v": -0.22,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 5,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "headRoll": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.8,
+        "v": 0.14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 3.2,
+        "v": -0.08,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 5,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "irisScale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.8,
+        "v": 0.96,
+        "ease": "easeOut"
+      },
+      {
+        "t": 3.3,
+        "v": 1.15,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 5,
+        "v": 1,
+        "ease": "easeInOut"
+      }
+    ],
+    "starEyes": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "linear"
+      },
+      {
+        "t": 3,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 3.35,
+        "v": 0.85,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 4.3,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 5,
+        "v": 0,
+        "ease": "linear"
+      }
+    ],
+    "alchemyBulb": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "linear"
+      },
+      {
+        "t": 2.9,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 3.25,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 4.2,
+        "v": 0.9,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 5,
+        "v": 0,
+        "ease": "easeOut"
+      }
+    ],
+    "smileCurve": [
+      {
+        "t": 0,
+        "v": 0.3,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.2,
+        "v": -0.2,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 3.4,
+        "v": 2.1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 5,
+        "v": 0.3,
+        "ease": "easeInOut"
+      }
+    ]
+  }
+}

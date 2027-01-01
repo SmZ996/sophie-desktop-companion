@@ -1,0 +1,132 @@
+{
+  "motion_id": "gentle_beat_sway",
+  "version": "1.0",
+  "target_form": "both",
+  "duration": 2,
+  "loop": true,
+  "priority": "ambient",
+  "blend_in": 0.3,
+  "blend_out": 0.3,
+  "lipsync_override_mouth": true,
+  "optional_ext_channels": [],
+  "tracks": {
+    "hipShiftX": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.5,
+        "v": 14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.5,
+        "v": -14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "headRoll": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.5,
+        "v": 0.12,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.5,
+        "v": -0.12,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "headPitch": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.25,
+        "v": 0.18,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.5,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.75,
+        "v": 0.18,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.25,
+        "v": 0.18,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.5,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.75,
+        "v": 0.18,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "musicNote": [
+      {
+        "t": 0,
+        "v": 0.7,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2,
+        "v": 0.7,
+        "ease": "easeInOut"
+      }
+    ]
+  }
+}

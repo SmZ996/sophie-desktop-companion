@@ -1521,6 +1521,10 @@ function setupIpc() {
     toggleDrawer(typeof forceOpen === "boolean" ? forceOpen : undefined);
   });
 
+  ipcMain.on("sophie:set-ptt-hotkey", (_ev, hotkeySpec) => {
+    win32Bridge?.setPttHotkey(String(hotkeySpec || ""));
+  });
+
   ipcMain.on("sophie:smoke-report", async (_ev, rendererReport) => {
     if (!IS_SMOKE_TEST) return;
     try {
@@ -1647,6 +1651,14 @@ app.whenReady().then(async () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("sophie:fg-telemetry", sample);
       }
+    },
+    onPttState: (info) => {
+      if (!info) return;
+      sendHostCommand({
+        cmd: "ptt_hotkey_state",
+        pressed: Boolean(info.pressed),
+        hotkey: String(info.hotkey || ""),
+      });
     },
   });
 

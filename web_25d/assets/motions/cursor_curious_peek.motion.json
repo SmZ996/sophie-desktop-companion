@@ -1,0 +1,89 @@
+{
+  "motion_id": "cursor_curious_peek",
+  "version": "1.0",
+  "target_form": "both",
+  "duration": 4,
+  "loop": false,
+  "priority": "reaction",
+  "blend_in": 0.35,
+  "blend_out": 0.45,
+  "lipsync_override_mouth": true,
+  "optional_ext_channels": [],
+  "tracks": {
+    "viewZoomMul": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.6,
+        "v": 1.12,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 3.1,
+        "v": 1.12,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 4,
+        "v": 1,
+        "ease": "easeInOut"
+      }
+    ],
+    "irisScale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1.4,
+        "v": 1.14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 4,
+        "v": 1,
+        "ease": "easeInOut"
+      }
+    ],
+    "headRoll": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.4,
+        "v": 0.16,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 3,
+        "v": 0.14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 4,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "mouthShape": [
+      {
+        "t": 0,
+        "v": "closed"
+      },
+      {
+        "t": 1,
+        "v": "cat"
+      },
+      {
+        "t": 3.2,
+        "v": "closed"
+      }
+    ]
+  }
+}

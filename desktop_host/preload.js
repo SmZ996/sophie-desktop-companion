@@ -12,6 +12,7 @@ const CH = {
   TOGGLE_DRAWER: "sophie:toggle-drawer",
   SET_KEYBOARD_FOCUS: "sophie:set-keyboard-focus",
   REGISTER_SHORTCUTS: "sophie:register-shortcuts",
+  SET_PTT_HOTKEY: "sophie:set-ptt-hotkey",
   GET_CORE_ENDPOINT: "sophie:get-core-endpoint",
   CAPTURE_SCREEN: "sophie:capture-screen",
   SMOKE_REPORT: "sophie:smoke-report",
@@ -44,6 +45,7 @@ contextBridge.exposeInMainWorld("sophieDesktop", {
   toggleDrawer: (forceOpen) => ipcRenderer.send(CH.TOGGLE_DRAWER, forceOpen),
   setKeyboardFocus: (wantFocus) => ipcRenderer.send(CH.SET_KEYBOARD_FOCUS, Boolean(wantFocus)),
   registerShortcuts: (shortcutMap) => ipcRenderer.invoke(CH.REGISTER_SHORTCUTS, shortcutMap),
+  setPttHotkey: (hotkeySpec) => ipcRenderer.send(CH.SET_PTT_HOTKEY, String(hotkeySpec || "")),
   captureDesktopScreen: () => ipcRenderer.invoke(CH.CAPTURE_SCREEN),
   sendSmokeReport: (report) => ipcRenderer.send(CH.SMOKE_REPORT, report),
 

@@ -1,0 +1,125 @@
+{
+  "motion_id": "cursor_rapid_shake_startle",
+  "version": "1.0",
+  "target_form": "both",
+  "duration": 2.6,
+  "loop": false,
+  "priority": "reaction",
+  "blend_in": 0.15,
+  "blend_out": 0.35,
+  "lipsync_override_mouth": true,
+  "optional_ext_channels": [],
+  "tracks": {
+    "viewZoomMul": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeOut"
+      },
+      {
+        "t": 0.35,
+        "v": 0.95,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.5,
+        "v": 0.96,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.6,
+        "v": 1,
+        "ease": "easeInOut"
+      }
+    ],
+    "bodyLiftY": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 0.25,
+        "v": -14,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.7,
+        "v": 4,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.6,
+        "v": 0,
+        "ease": "easeInOut"
+      }
+    ],
+    "exclaimMark": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "linear"
+      },
+      {
+        "t": 0.18,
+        "v": 1,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1.15,
+        "v": 0.9,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.65,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 2.6,
+        "v": 0,
+        "ease": "linear"
+      }
+    ],
+    "irisScale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeOut"
+      },
+      {
+        "t": 0.25,
+        "v": 0.86,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1.4,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 2.6,
+        "v": 1,
+        "ease": "linear"
+      }
+    ],
+    "mouthShape": [
+      {
+        "t": 0,
+        "v": "closed"
+      },
+      {
+        "t": 0.2,
+        "v": "o"
+      },
+      {
+        "t": 0.9,
+        "v": "pout"
+      },
+      {
+        "t": 2.2,
+        "v": "closed"
+      }
+    ]
+  }
+}

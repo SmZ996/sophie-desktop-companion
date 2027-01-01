@@ -173,6 +173,55 @@ target_hwnd = 0
 desired_ignore = None
 tracked_perch_hwnd = 0
 last_perch_rect = None
+ptt_hotkey_spec = "Mouse4"
+ptt_hotkey_vks = (0x05,)  # VK_XBUTTON1 (Mouse4)
+
+
+def parse_ptt_hotkey_vks(spec: str) -> tuple:
+    clean = (spec or "").strip()
+    if not clean:
+        return ()
+    low = clean.lower()
+    if low == "mouse4":
+        return (0x05,)
+    if low == "mouse5":
+        return (0x06,)
+
+    parts = [p.strip().lower() for p in clean.split("+") if p.strip()]
+    if not parts:
+        return ()
+
+    # Never bind F8 / F9 globally (FPS / Tarkov screenshot & voice conflict guard)
+    if "f8" in parts or "f9" in parts:
+        return ()
+
+    vk_list = []
+    special_map = {
+        "ctrl": 0x11,
+        "control": 0x11,
+        "alt": 0x12,
+        "shift": 0x10,
+        "space": 0x20,
+        "tab": 0x09,
+        "capslock": 0x14,
+        "`": 0xC0,
+        "~": 0xC0,
+        "backquote": 0xC0,
+    }
+    for token in parts:
+        if token in special_map:
+            vk_list.append(special_map[token])
+        elif len(token) == 1 and "a" <= token <= "z":
+            vk_list.append(ord(token.upper()))
+        elif len(token) == 1 and "0" <= token <= "9":
+            vk_list.append(ord(token))
+        elif token.startswith("f") and token[1:].isdigit():
+            fn_num = int(token[1:])
+            if 1 <= fn_num <= 12 and fn_num not in (8, 9):
+                vk_list.append(0x70 + fn_num - 1)
+        else:
+            return ()
+    return tuple(dict.fromkeys(vk_list))
 
 
 def emit_json(payload: dict) -> None:
@@ -493,6 +542,8 @@ def check_tracked_perch(hwnd_val: int, force_emit: bool = False) -> None:
 
 def poll_worker() -> None:
     prev_state = {"left": False, "right": False, "middle": False}
+    prev_ptt_down = False
+    prev_ptt_spec = ""
     tick = 0
     while True:
         with state_lock:
@@ -501,6 +552,21 @@ def poll_worker() -> None:
             cur_hwnd = target_hwnd
             cur_ignore = desired_ignore
             cur_perch = tracked_perch_hwnd
+            cur_ptt_spec = ptt_hotkey_spec
+            cur_ptt_vks = ptt_hotkey_vks
+
+        if cur_ptt_spec != prev_ptt_spec:
+            if prev_ptt_down:
+                emit_json({"type": "ptt", "pressed": False, "hotkey": prev_ptt_spec})
+            prev_ptt_down = False
+            prev_ptt_spec = cur_ptt_spec
+
+        now_ptt_down = bool(cur_ptt_vks) and all(
+            bool(u32.GetAsyncKeyState(vk) & 0x8000) for vk in cur_ptt_vks
+        )
+        if now_ptt_down != prev_ptt_down:
+            prev_ptt_down = now_ptt_down
+            emit_json({"type": "ptt", "pressed": now_ptt_down, "hotkey": cur_ptt_spec})
 
         swapped = bool(u32.GetSystemMetrics(23))  # SM_SWAPBUTTON
         vk_left = 0x02 if swapped else 0x01
@@ -567,7 +633,7 @@ def poll_worker() -> None:
 
 
 def main() -> None:
-    global running, target_hwnd, desired_ignore, tracked_perch_hwnd, last_perch_rect
+    global running, target_hwnd, desired_ignore, tracked_perch_hwnd, last_perch_rect, ptt_hotkey_spec, ptt_hotkey_vks
     try:
         sys.stdin.reconfigure(encoding="utf-8")
         sys.stdout.reconfigure(encoding="utf-8")
@@ -625,6 +691,12 @@ def main() -> None:
                 last_perch_rect = None
             if p_hwnd:
                 check_tracked_perch(p_hwnd, True)
+        elif cmd == "set_ptt_hotkey":
+            spec = str(msg.get("hotkey") or "").strip()
+            vks = parse_ptt_hotkey_vks(spec)
+            with state_lock:
+                ptt_hotkey_spec = spec
+                ptt_hotkey_vks = vks
 
     with state_lock:
         running = False

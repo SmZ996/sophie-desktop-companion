@@ -143,6 +143,46 @@
     let audioPlaying = false;
     let currentAudioSource = null;
     let currentAudioItemSource = "";
+    const spokenUtteranceIds = [];
+    let ttsDuckGainNode = null;
+    let ttsAnalyserConnected = false;
+
+    // Stage 4 Controllers (STT Full-Duplex Bridge, Declarative Motion Micro-Theater, Handbook/Settings Panels)
+    let stage4Panels = null;
+    let sttController = null;
+    let motionPlayer = null;
+    let microTheater = null;
+
+    function ensureTtsDuckGain() {
+      fullEngine._ensureAudioCtx();
+      if (!ttsDuckGainNode || ttsDuckGainNode.context !== fullEngine.audioCtx) {
+        ttsDuckGainNode = fullEngine.audioCtx.createGain();
+        ttsDuckGainNode.gain.value = 1.0;
+        ttsDuckGainNode.connect(fullEngine.audioCtx.destination);
+        ttsAnalyserConnected = false;
+      }
+      if (!ttsAnalyserConnected) {
+        try {
+          fullEngine.analyser.disconnect();
+        } catch (_e) {}
+        fullEngine.analyser.connect(ttsDuckGainNode);
+        ttsAnalyserConnected = true;
+      }
+      return ttsDuckGainNode;
+    }
+
+    function setTtsDuckGainSmooth(targetGain, rampSec = 0.08) {
+      if (!fullEngine.audioCtx || !ttsDuckGainNode) return;
+      const g = clamp(Number(targetGain) || 1.0, 0.05, 1.0);
+      const now = fullEngine.audioCtx.currentTime;
+      try {
+        ttsDuckGainNode.gain.cancelScheduledValues(now);
+        ttsDuckGainNode.gain.setValueAtTime(ttsDuckGainNode.gain.value, now);
+        ttsDuckGainNode.gain.linearRampToValueAtTime(g, now + Math.max(0.015, rampSec));
+      } catch (_e) {
+        ttsDuckGainNode.gain.value = g;
+      }
+    }
 
     // Dirty-State Tracking for Settings & Handbook Note Editing
     let isSettingsDirty = false;
@@ -375,6 +415,14 @@
       audioPlaying = false;
       fullEngine.stopAudioSpeech();
       fullEngine.audioMouthOpen = 0;
+      setTtsDuckGainSmooth(1.0, 0.03);
+      if (sttController) {
+        sttController.notifyPlaybackState({
+          playing: false,
+          activeUtteranceId: null,
+          spokenUtteranceIds,
+        });
+      }
       setBusyStopUI(false);
       if (notifyServer && wsConnected) {
         sendWs("user.stop", {});
@@ -458,13 +506,27 @@
           if (!audioBuf) continue;
 
           await new Promise((resolve) => {
+            ensureTtsDuckGain();
+            setTtsDuckGainSmooth(1.0, 0.03);
             const src = fullEngine.audioCtx.createBufferSource();
             src.buffer = audioBuf;
             src.connect(fullEngine.analyser);
-            fullEngine.analyser.connect(fullEngine.audioCtx.destination);
             fullEngine.audioSource = src;
             currentAudioSource = src;
             fullEngine.wakeFramePacing(audioBuf.duration + 1.2);
+            if (item.utteranceId && !spokenUtteranceIds.includes(item.utteranceId)) {
+              spokenUtteranceIds.push(item.utteranceId);
+              if (spokenUtteranceIds.length > 24) {
+                spokenUtteranceIds.shift();
+              }
+            }
+            if (sttController) {
+              sttController.notifyPlaybackState({
+                playing: true,
+                activeUtteranceId: item.utteranceId || currentBubbleState.utteranceId || null,
+                spokenUtteranceIds,
+              });
+            }
             src.onended = () => {
               if (currentAudioSource === src) {
                 currentAudioSource = null;
@@ -484,6 +546,14 @@
       currentAudioItemSource = "";
       audioPlaying = false;
       fullEngine.audioMouthOpen = 0;
+      setTtsDuckGainSmooth(1.0, 0.05);
+      if (sttController) {
+        sttController.notifyPlaybackState({
+          playing: false,
+          activeUtteranceId: null,
+          spokenUtteranceIds,
+        });
+      }
       setBusyStopUI(assistantBusy);
       if (!assistantBusy && !speechBubble.hidden) {
         armBubbleCountdown(Math.max(2400, currentBubbleState.remainingMs || 2800));
@@ -849,7 +919,7 @@
     // 6. Right Drawer Tabs & Dirty-State Esc / Close Guard
     // =========================================================================
     function hasAnyUnsavedEdits() {
-      return Boolean(isSettingsDirty || isHandbookDirty);
+      return Boolean(isSettingsDirty || isHandbookDirty || (stage4Panels && stage4Panels.isDirty()));
     }
 
     function setSettingsDirty(flag) {
@@ -882,8 +952,12 @@
       dirtyConfirmModal.hidden = true;
       setSettingsDirty(false);
       isHandbookDirty = false;
+      if (stage4Panels) stage4Panels.markClean();
       if (bootstrapData && bootstrapData.settings) {
         populateSettingsForm(bootstrapData.settings);
+      }
+      if (bootstrapData && stage4Panels) {
+        stage4Panels.hydrateFromBootstrap(bootstrapData);
       }
       const act = pendingCloseAction;
       pendingCloseAction = null;
@@ -1048,6 +1122,9 @@
     function syncGameCompanionUI(gstate) {
       if (!gstate || typeof gstate !== "object") return;
       gameCompanionMode = String(gstate.mode || "idle");
+      if (sttController) {
+        sttController.setCompanionMode(gameCompanionMode);
+      }
       const isPlaying = gameCompanionMode === "companion_game";
       if (pillGameCompanion) {
         pillGameCompanion.classList.toggle("is-on", isPlaying);
@@ -1130,6 +1207,13 @@
       if (!hb) return;
       if (hb.affection) renderAffectionUI(hb.affection);
       if (hb.embedding_status) renderEmbeddingStatusUI(hb.embedding_status);
+      if (stage4Panels) {
+        stage4Panels.updateHandbookData(hb);
+        if (hb.rhythm_spectrum) {
+          stage4Panels.rhythmSpectrum = hb.rhythm_spectrum;
+          stage4Panels._renderSettingsDOM();
+        }
+      }
 
       const recipes = hb.recipes || [];
       document.getElementById("hbRecipeCount").textContent = `${recipes.length} 篇`;
@@ -1683,6 +1767,14 @@
       const chkEmbCpu = document.getElementById("chkEmbeddingGameCpu");
       if (chkEmbCpu) chkEmbCpu.checked = emb.game_mode_cpu_only !== false;
 
+      if (sttController && s.stt) {
+        sttController.applySettings(s.stt);
+      }
+      if (isDesktopHost && window.sophieDesktop && window.sophieDesktop.setPttHotkey) {
+        const sttCfg = s.stt || {};
+        window.sophieDesktop.setPttHotkey(sttCfg.enabled ? String(sttCfg.ptt_hotkey || "Mouse4") : "");
+      }
+
       updateSettingsFoldBadges();
       setSettingsDirty(false);
     }
@@ -1821,10 +1913,33 @@
         },
       };
 
+      if (stage4Panels) {
+        const bdayVal =
+          stage4Panels.formState &&
+          stage4Panels.formState.season_weather &&
+          stage4Panels.formState.season_weather.birthday_mmdd;
+        if (window.SophieStage4Panels && typeof window.SophieStage4Panels.validateBirthdayMmdd === "function") {
+          const bdayChk = window.SophieStage4Panels.validateBirthdayMmdd(bdayVal || "");
+          if (!bdayChk.valid) {
+            const toast = document.getElementById("settingsSaveToast");
+            if (toast) toast.textContent = `✕ ${bdayChk.error || "生日格式请填 MM-DD"}`;
+            return;
+          }
+        }
+        Object.assign(payload, stage4Panels.buildSettingsPatch());
+      }
+
       const res = await apiPost("/api/settings", payload);
       if (res.ok && res.settings) {
         if (bootstrapData) bootstrapData.settings = res.settings;
         populateSettingsForm(res.settings);
+        if (stage4Panels) {
+          stage4Panels.hydrateFromBootstrap({
+            settings: res.settings,
+            rhythm_spectrum: stage4Panels.rhythmSpectrum,
+          });
+          stage4Panels.markClean();
+        }
         if (res.affection) renderAffectionUI(res.affection);
         if (res.embedding_status) renderEmbeddingStatusUI(res.embedding_status);
         const toast = document.getElementById("settingsSaveToast");
@@ -1837,6 +1952,10 @@
     document.getElementById("btnSaveSettingsBottom").addEventListener("click", saveSettingsFromUI);
     document.getElementById("btnResetSettingsTop").addEventListener("click", () => {
       if (bootstrapData && bootstrapData.settings) populateSettingsForm(bootstrapData.settings);
+      if (bootstrapData && stage4Panels) {
+        stage4Panels.hydrateFromBootstrap(bootstrapData);
+        stage4Panels.markClean();
+      }
     });
 
     document.getElementById("btnProbePrimaryLlm").addEventListener("click", async () => {
@@ -2087,9 +2206,13 @@
             fullEngine.setActionMode(p.posture);
             syncModeChips(p.posture);
           }
-          if (p.motion && unifiedAdapter.getForm() === "full") {
-            if (p.motion === "teleport") fullEngine.triggerBlinkTeleport();
-            else fullEngine.playMotion(p.motion);
+          if (p.motion) {
+            if (motionPlayer && motionPlayer.clips && motionPlayer.clips[p.motion]) {
+              motionPlayer.play(p.motion, { isSpeaking: true });
+            } else if (unifiedAdapter.getForm() === "full") {
+              if (p.motion === "teleport") fullEngine.triggerBlinkTeleport();
+              else fullEngine.playMotion(p.motion);
+            }
           }
           if (p.text) {
             showSmartBubble(p.text, 0, {
@@ -2107,6 +2230,9 @@
           enqueueVoicePlayback({
             audioB64: p.audio_b64 || null,
             offlineAudioUrl: p.offline_audio_url || null,
+            utteranceId: p.utterance_id || null,
+            text: p.text || "",
+            ja: p.ja || "",
             exp: p.exp || "normal",
             source: p.source || "system",
             isInterrupt: Boolean(p.is_interrupt),
@@ -2173,7 +2299,10 @@
       if (
         msg.type === "handbook.cognition_updated" ||
         msg.type === "handbook.recipe_unlocked" ||
-        msg.type === "handbook.entry_added"
+        msg.type === "handbook.entry_added" ||
+        msg.type === "handbook.letter_received" ||
+        msg.type === "handbook.concept_updated" ||
+        msg.type === "handbook.thread_updated"
       ) {
         if (msg.type === "handbook.recipe_unlocked" && p.title) {
           unifiedAdapter.setExpression("excited");
@@ -2182,7 +2311,7 @@
             fullEngine.playMotion("bounce");
           }
         }
-        if (!document.getElementById("tabPaneHandbook").hidden) {
+        if (msg.type === "handbook.letter_received" || !document.getElementById("tabPaneHandbook").hidden) {
           void refreshHandbookUI();
         }
         return;
@@ -2190,7 +2319,15 @@
 
       if (msg.type === "settings.updated") {
         if (bootstrapData) bootstrapData.settings = p;
-        if (!isSettingsDirty) populateSettingsForm(p);
+        if (!isSettingsDirty && !(stage4Panels && stage4Panels.isDirty())) {
+          populateSettingsForm(p);
+          if (stage4Panels) {
+            stage4Panels.hydrateFromBootstrap({
+              settings: p,
+              rhythm_spectrum: stage4Panels.rhythmSpectrum,
+            });
+          }
+        }
         return;
       }
 
@@ -2203,6 +2340,7 @@
           if (bootstrapData) bootstrapData.active_skin = p.active_skin;
           void applyActiveSkinToEngines(p.active_skin);
         }
+        void refreshHandbookUI();
       }
     }
 
@@ -2263,6 +2401,14 @@
         const nextVal = !(chk && chk.checked);
         if (chk) chk.checked = nextVal;
         await apiPost("/api/settings", { app: { auto_launch: nextVal } });
+      } else if (msg.cmd === "ptt_hotkey_state") {
+        if (sttController) {
+          if (!msg.pressed) {
+            sttController.handleGlobalHotkeyState(false, msg.hotkey || "win32");
+          } else if (!(stage4Panels && stage4Panels._recordingHotkey)) {
+            sttController.handleGlobalHotkeyState(true, msg.hotkey || "win32");
+          }
+        }
       }
     });
 
@@ -2279,6 +2425,168 @@
     });
 
     // =========================================================================
+    // 10.5 Stage 4 Modules Mounting (Synchronous DOM Mount + PreUpdate Tick)
+    // =========================================================================
+    let ambientCfg = { enabled: true, nightDimStrength: 1.0 };
+
+    function applyAmbientToEngines() {
+      if (!window.SophieMotionSystem || typeof window.SophieMotionSystem.computeDayNightAmbient !== "function") {
+        return;
+      }
+      const amb = window.SophieMotionSystem.computeDayNightAmbient(new Date(), {
+        enabled: ambientCfg.enabled !== false,
+        nightDimStrength: typeof ambientCfg.nightDimStrength === "number" ? ambientCfg.nightDimStrength : 1.0,
+        breathPhaseSec: fullEngine.time || 0,
+      });
+      fullEngine.ambientTint = amb.tintRGB;
+      fullEngine.propEmissiveGlow = amb.propEmissiveGlow;
+      chibi.ambientTint = amb.tintRGB;
+      const nightVal = amb.isNightBubbleTheme ? "1" : "0";
+      if (document.body.dataset.nightTheme !== nightVal) {
+        document.body.dataset.nightTheme = nightVal;
+      }
+    }
+
+    if (window.SophieStage4Panels && typeof window.SophieStage4Panels.SophieStage4Panels === "function") {
+      stage4Panels = new window.SophieStage4Panels.SophieStage4Panels({
+        apiBase: "",
+        fetchFn: (url, init) => {
+          const resolved = /^https?:\/\//i.test(String(url || "")) ? url : `${httpBase}${url}`;
+          return fetch(resolved, init);
+        },
+        onDirtyChange: (flag) => {
+          if (flag) setSettingsDirty(true);
+        },
+        onAmbientConfigChange: (cfg) => {
+          if (cfg && typeof cfg === "object") {
+            ambientCfg = cfg;
+            applyAmbientToEngines();
+          }
+        },
+        onHotkeyRecordingChange: (recording) => {
+          if (isDesktopHost && window.sophieDesktop && window.sophieDesktop.setKeyboardFocus) {
+            if (recording) {
+              window.sophieDesktop.setKeyboardFocus(true);
+              if (typeof window.focus === "function") window.focus();
+            } else {
+              syncDesktopKeyboardFocus();
+            }
+          }
+        },
+      });
+      if (stage4Panels.ambientConfig) {
+        ambientCfg = Object.assign({}, stage4Panels.ambientConfig);
+      }
+      const hbPane = document.getElementById("tabPaneHandbook");
+      const hbTabBtn = document.querySelector('.drawer-tab[data-tab="handbook"]');
+      stage4Panels.mountHandbookPanels(hbPane, hbTabBtn);
+      // Place Partner Letters / Open Threads / Concept Cards right below #hbFullReplyCard for top visibility
+      const fullReplyCard = document.getElementById("hbFullReplyCard");
+      if (hbPane && stage4Panels._handbookRoot && fullReplyCard && fullReplyCard.nextSibling) {
+        hbPane.insertBefore(stage4Panels._handbookRoot, fullReplyCard.nextSibling);
+      }
+      stage4Panels.mountSettingsPanels(document.getElementById("tabPaneSettings"));
+    }
+
+    if (window.SophieSTTAudio && typeof window.SophieSTTAudio.SophieSTTController === "function") {
+      sttController = new window.SophieSTTAudio.SophieSTTController({
+        wsUrl: wsUrl.replace(/\/ws$/, "/ws/audio"),
+        onFinalTranscript: () => {
+          fullEngine.wakeFramePacing(3.0);
+        },
+        onInterrupt: (msg) => {
+          if (!msg || !msg.action) return;
+          if (msg.action === "duck") {
+            ensureTtsDuckGain();
+            setTtsDuckGainSmooth(typeof msg.gain === "number" ? msg.gain : 0.22, 0.06);
+          } else if (msg.action === "unduck") {
+            setTtsDuckGainSmooth(1.0, 0.12);
+          } else if (msg.action === "abort" || msg.action === "hard_stop") {
+            stopAllVoiceAndGeneration(false);
+          }
+        },
+      });
+      const chatInputRowEl = document.querySelector("#floatingChatBar .chat-input-main");
+      sttController.mountUI({
+        chatInputRowEl,
+        stageWrapEl: document.getElementById("stageWrap"),
+      });
+      if (chatInputRowEl && sttController._micBtnEl && chatInputBox && chatInputBox.parentNode === chatInputRowEl) {
+        chatInputRowEl.insertBefore(sttController._micBtnEl, chatInputBox);
+      }
+    }
+
+    if (window.SophieMotionSystem) {
+      motionPlayer = new window.SophieMotionSystem.MotionTrackPlayer();
+      microTheater = new window.SophieMotionSystem.IdleMicroTheater(motionPlayer);
+
+      fullEngine.onPreUpdateTick = (dt) => {
+        applyAmbientToEngines();
+        const speakingNow = audioPlaying || fullEngine.smoothedMouthOpen > 0.03;
+        const busyState = {
+          isSpeaking: speakingNow,
+          isGenerating: assistantBusy,
+          isDragging: Boolean(chibi.isDragging),
+          hibernated: Boolean(fullEngine.hibernated),
+          companion_game: gameCompanionMode === "companion_game",
+        };
+        microTheater.update(dt, busyState);
+        motionPlayer.update(dt, {
+          fullEngine,
+          chibi,
+          currentForm: unifiedAdapter.getForm(),
+          isSpeaking: speakingNow,
+        });
+      };
+
+      const reportCursorToTheater = (localX, localY) => {
+        if (!microTheater || isSmokeTest) return;
+        let faceX = 280;
+        let faceY = 240;
+        if (unifiedAdapter.getForm() === "chibi") {
+          const [cx, cy] = chibi.chibiLocalToScreen(512, 340);
+          faceX = cx;
+          faceY = cy;
+        } else {
+          const dpr = fullEngine.canvas.width / Math.max(1, fullEngine.canvas.clientWidth);
+          const [fx, fy] = fullEngine.worldToScreen(864, 385);
+          faceX = fx / dpr;
+          faceY = fy / dpr;
+        }
+        const triggered = microTheater.reportCursor(localX, localY, faceX, faceY, performance.now() * 0.001, {
+          isSpeaking: audioPlaying || fullEngine.smoothedMouthOpen > 0.03,
+          isGenerating: assistantBusy,
+          isDragging: Boolean(chibi.isDragging),
+          hibernated: Boolean(fullEngine.hibernated),
+          companion_game: gameCompanionMode === "companion_game",
+        });
+        if (triggered) {
+          fullEngine.wakeFramePacing(4.5);
+        }
+      };
+
+      window.addEventListener("pointermove", (ev) => {
+        reportCursorToTheater(ev.clientX, ev.clientY);
+      });
+      if (isDesktopHost && window.sophieDesktop && window.sophieDesktop.onCursorUpdate) {
+        window.sophieDesktop.onCursorUpdate((cur) => {
+          if (cur && typeof cur.localX === "number" && typeof cur.localY === "number") {
+            reportCursorToTheater(cur.localX, cur.localY);
+          }
+        });
+      }
+
+      document.getElementById("s4MotionTrackGroup")?.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-s4-motion]");
+        if (!btn) return;
+        const mid = btn.getAttribute("data-s4-motion");
+        if (mid && motionPlayer.play(mid, { isSpeaking: false })) {
+          fullEngine.wakeFramePacing(6.5);
+        }
+      });
+    }
+
+    // =========================================================================
     // 11. Bootstrap Initialization
     // =========================================================================
     await loadLocalOfflineManifestFallback();
@@ -2290,12 +2598,18 @@
           if (ep && ep.httpBase) {
             httpBase = ep.httpBase;
             wsUrl = ep.wsUrl;
+            if (sttController && sttController.ws) {
+              sttController.ws.url = wsUrl.replace(/\/ws$/, "/ws/audio");
+            }
           }
         }
         const resp = await fetch(`${httpBase}/api/bootstrap`);
         if (resp.ok) {
           bootstrapData = await resp.json();
           if (bootstrapData.ok) {
+            if (stage4Panels) {
+              stage4Panels.hydrateFromBootstrap(bootstrapData);
+            }
             populateSettingsForm(bootstrapData.settings);
             if (bootstrapData.active_skin) {
               await applyActiveSkinToEngines(bootstrapData.active_skin);
@@ -2305,6 +2619,10 @@
             renderWardrobeAndPlugins(bootstrapData);
             renderHandbookData({
               cognitions: bootstrapData.handbook.cognitions,
+              concept_cards: bootstrapData.handbook.concept_cards,
+              open_threads: bootstrapData.handbook.open_threads,
+              partner_letters: bootstrapData.handbook.partner_letters,
+              rhythm_spectrum: bootstrapData.rhythm_spectrum,
               recipes: bootstrapData.handbook.recipes,
               entries: bootstrapData.handbook.entries,
               affection: bootstrapData.affection,
@@ -2334,6 +2652,9 @@
         renderWardrobeAndPlugins(bootstrapData);
       }
       connectWebSocket();
+      if (sttController) {
+        sttController.connect();
+      }
     }
   });
 })();

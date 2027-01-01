@@ -40,6 +40,7 @@
   uniform sampler2D uTex;
   uniform float uOpacity;
   uniform float uMorphFlash;
+  uniform vec3 uAmbientTint;
   uniform int uMode; // 0 = normal premultiplied texture, 1 = ground radial shadow
 
   out vec4 fragColor;
@@ -57,6 +58,7 @@
       vec3 glow = vec3(1.0, 0.91, 0.63) * texel.a;
       texel.rgb = mix(texel.rgb, glow, clamp(uMorphFlash, 0.0, 0.88));
     }
+    texel.rgb = clamp(texel.rgb * uAmbientTint, vec3(0.0), vec3(texel.a));
     fragColor = texel * uOpacity;
   }
   `;
@@ -164,6 +166,9 @@
       this.physAccum = 0;
       this.dpr = 1;
       this.onPoseChange = null;
+      this.ambientTint = [1.0, 1.0, 1.0];
+      this.motionTrackOffsets = null;
+      this.activeSymbolDecals = null;
 
       this._initGL();
     }
@@ -197,6 +202,7 @@
         uTex: gl.getUniformLocation(prog, "uTex"),
         uOpacity: gl.getUniformLocation(prog, "uOpacity"),
         uMorphFlash: gl.getUniformLocation(prog, "uMorphFlash"),
+        uAmbientTint: gl.getUniformLocation(prog, "uAmbientTint"),
         uMode: gl.getUniformLocation(prog, "uMode"),
       };
 
@@ -667,13 +673,15 @@
         this.dragVelX *= Math.pow(0.06, safeDt);
         this.dragVelY *= Math.pow(0.06, safeDt);
       } else {
+        const mtTilt = this.motionTrackOffsets ? (this.motionTrackOffsets.tilt || 0) * 0.14 : 0;
+        const mtGazeX = this.motionTrackOffsets ? (this.motionTrackOffsets.gazeX || 0) * 9.0 : 0;
         const gentleSway =
           this.pose === "idle" || this.pose === "perch"
-            ? Math.sin(this.time * 1.45) * 0.022 + this.gazeX * 0.055
-            : 0;
+            ? Math.sin(this.time * 1.45) * 0.022 + this.gazeX * 0.055 + mtTilt
+            : mtTilt * 0.5;
         this.tiltSpring.tx = gentleSway;
         this.squashSpring.tx = 0;
-        this.headShearSpring.tx = this.gazeX * 11.0 + Math.sin(this.time * 1.45 + 0.6) * 3.2;
+        this.headShearSpring.tx = this.gazeX * 11.0 + mtGazeX + Math.sin(this.time * 1.45 + 0.6) * 3.2;
       }
 
       const step = 1 / 120;
@@ -822,6 +830,7 @@
       gl.uniform1i(this.uniforms.uFlipY, 0);
       gl.uniform1i(this.uniforms.uMode, 0);
       gl.uniform1f(this.uniforms.uMorphFlash, 0.0);
+      gl.uniform3f(this.uniforms.uAmbientTint, 1.0, 1.0, 1.0);
       gl.bindVertexArray(this.quadVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadPosBuf);
 
@@ -905,6 +914,12 @@
       gl.uniform1i(this.uniforms.uMode, 0);
       gl.uniform1f(this.uniforms.uOpacity, clamp(this.morphOpacity, 0, 1));
       gl.uniform1f(this.uniforms.uMorphFlash, this.morphFlash);
+      gl.uniform3f(
+        this.uniforms.uAmbientTint,
+        this.ambientTint[0],
+        this.ambientTint[1],
+        this.ambientTint[2]
+      );
       gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
       gl.bindVertexArray(this.meshVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.meshPosBuf);
@@ -1204,6 +1219,13 @@
 
       chibi.update(dt, fullEngine.smoothedMouthOpen);
       chibi.render();
+      if (currentForm === "chibi" && chibi.activeSymbolDecals) {
+        fullEngine.externalSymbolDecals = chibi.activeSymbolDecals;
+        fullEngine.externalSymbolAnchor = chibi.chibiLocalToScreen(512, 165);
+      } else {
+        fullEngine.externalSymbolDecals = null;
+        fullEngine.externalSymbolAnchor = null;
+      }
       if (currentForm === "chibi" && fullEngine.autoRoam && chibi.pose === "idle" && !chibi.isDragging && isDesktopHost && window.sophieDesktop) {
         fullEngine.autoRoamMoveTimer -= dt;
         if (fullEngine.autoRoamMoveTimer <= 0) {
@@ -2097,6 +2119,15 @@
                   Boolean(document.getElementById("tabPaneHandbook")) &&
                   typeof window.__sophieShowSmartBubble === "function";
 
+                const stage4Ready =
+                  Boolean(window.SophieSTTAudio) &&
+                  Boolean(window.SophieMotionSystem) &&
+                  Boolean(window.SophieStage4Panels) &&
+                  Boolean(document.getElementById("sophieSttMicBtn")) &&
+                  Boolean(document.getElementById("sophieSttCapsule")) &&
+                  Boolean(document.querySelector(".s4-handbook-root")) &&
+                  Boolean(document.querySelector(".s4-settings-root"));
+
                 window.sophieDesktop.sendSmokeReport({
                   ok:
                     Boolean(fullEngine.gl) &&
@@ -2107,11 +2138,13 @@
                     cornerHit.ignore === true &&
                     centerFullHit.overCharacter === true &&
                     centerChibiHit.overCharacter === true &&
-                    companionUiReady,
+                    companionUiReady &&
+                    stage4Ready,
                   bodyBg,
                   fullLayers: fullEngine.drawOrder.length,
                   chibiLayers: chibi.layers.size,
                   companionUiReady,
+                  stage4Ready,
                   cornerClickThroughIgnore: cornerHit.ignore,
                   centerFullHit,
                   centerChibiHit,
